@@ -24,7 +24,8 @@ import {
   businessDaysBetween,
   subdivisionMatrix,
   schoolHolidays,
-  fetchSchoolHolidays
+  fetchSchoolHolidays,
+  fetchOpenHolidaysLive
 } from '../src/index.mjs';
 import { createServer, normalizeIpKey, RateLimiter } from '../src/server.mjs';
 import { handleMcpRequest, MCP_PROTOCOL_VERSION } from '../src/mcp.mjs';
@@ -230,6 +231,36 @@ test('6. School holidays offline seed & allowlisted ferien-api.de live fetch', a
   assert.equal(mockedLive.mode, 'live');
   assert.equal(mockedLive.windows[0].startDate, '2026-07-09');
   assert.equal(mockedLive.windows[0].subdivision, 'DE-BE');
+
+  // Mocked live fetch from openholidaysapi.org (non-DE country or fallback)
+  assert.ok(ALLOWED_LIVE_HOSTS.includes('openholidaysapi.org'));
+  assert.deepEqual([...ALLOWED_LIVE_HOSTS], ['ferien-api.de', 'openholidaysapi.org']);
+  const mockedOpenHol = await fetchSchoolHolidays({
+    country: 'AT',
+    subdivision: 'AT-9',
+    year: 2026,
+    live: true,
+    fetchImpl: async (url) => {
+      assert.ok(url.startsWith('https://openholidaysapi.org/SchoolHolidays?countryIsoCode=AT'));
+      return {
+        ok: true,
+        async json() {
+          return [
+            {
+              startDate: '2026-07-04',
+              endDate: '2026-09-06',
+              nationwide: false,
+              subdivisions: [{ code: 'AT-9', shortName: 'W' }],
+              name: [{ language: 'EN', text: 'Summer Holidays' }]
+            }
+          ];
+        }
+      };
+    }
+  });
+  assert.equal(mockedOpenHol.mode, 'live');
+  assert.equal(mockedOpenHol.windows[0].startDate, '2026-07-04');
+  assert.equal(mockedOpenHol.windows[0].source, 'openholidaysapi.org');
 });
 
 test('7. HTTP Server: OpenAPI 3.1.0, endpoints, ETag 304, and IPv6 /64 RateLimiter', async () => {
@@ -260,6 +291,26 @@ test('7. HTTP Server: OpenAPI 3.1.0, endpoints, ETag 304, and IPv6 /64 RateLimit
     assert.equal(oaRes.status, 200);
     const oa = await oaRes.json();
     assert.equal(oa.openapi, '3.1.0');
+    assert.ok(oa.paths['/v1/matrix'], 'Expected /v1/matrix in OpenAPI 3.1.0 spec');
+
+    // HEAD request support (200 & 304 with empty body)
+    const headHealth = await fetch(`${base}/health`, { method: 'HEAD' });
+    assert.equal(headHealth.status, 200);
+    assert.equal(await headHealth.text(), '');
+    const headEtag = headHealth.headers.get('etag');
+    assert.ok(headEtag);
+    const head304 = await fetch(`${base}/health`, {
+      method: 'HEAD',
+      headers: { 'If-None-Match': headEtag }
+    });
+    assert.equal(head304.status, 304);
+    assert.equal(await head304.text(), '');
+
+    // Matrix endpoint
+    const matRes = await fetch(`${base}/v1/matrix?country=DE&year=2026`);
+    assert.equal(matRes.status, 200);
+    const matBody = await matRes.json();
+    assert.equal(matBody.totalsBySubdivision['DE-BY'], 13);
 
     const holRes = await fetch(`${base}/v1/holidays/DE/2026?subdivision=DE-BY`);
     assert.equal(holRes.status, 200);
@@ -305,6 +356,21 @@ test('7. HTTP Server: OpenAPI 3.1.0, endpoints, ETag 304, and IPv6 /64 RateLimit
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+
+  // Regression test: Spoofed X-Forwarded-For MUST NOT bypass RateLimiter when trustProxy is not enabled
+  const strictServer = createServer({ maxRequests: 2, windowMs: 60_000 });
+  await new Promise((resolve) => strictServer.listen(0, '127.0.0.1', resolve));
+  const strictBase = `http://127.0.0.1:${strictServer.address().port}`;
+  try {
+    const r1 = await fetch(`${strictBase}/health`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
+    assert.equal(r1.status, 200);
+    const r2 = await fetch(`${strictBase}/health`, { headers: { 'X-Forwarded-For': '198.51.100.2' } });
+    assert.equal(r2.status, 200);
+    const r3 = await fetch(`${strictBase}/health`, { headers: { 'X-Forwarded-For': '198.51.100.3' } });
+    assert.equal(r3.status, 429, 'Spoofed X-Forwarded-For must still trigger 429 by default');
+  } finally {
+    await new Promise((resolve) => strictServer.close(resolve));
+  }
 });
 
 test('8. MCP 2024-11-05 JSON-RPC & CLI contracts', async () => {
@@ -336,7 +402,7 @@ test('8. MCP 2024-11-05 JSON-RPC & CLI contracts', async () => {
   assert.equal(parsed.isHoliday, true);
   assert.equal(parsed.holiday.localName, 'Tag der Deutschen Einheit');
 
-  // CLI execution check
+  // CLI execution check (--subdivision, --sub, -s, and unknown flag exit code 2)
   const { stdout } = await execFileAsync(process.execPath, [
     CLI_PATH,
     'holidays',
@@ -349,4 +415,25 @@ test('8. MCP 2024-11-05 JSON-RPC & CLI contracts', async () => {
   const cliOut = JSON.parse(stdout);
   assert.equal(cliOut.subdivision, 'DE-SN');
   assert.ok(cliOut.holidays.some((h) => h.localName === 'Buß- und Bettag'));
+
+  const { stdout: byStdout } = await execFileAsync(process.execPath, [
+    CLI_PATH,
+    'holidays',
+    'DE',
+    '2026',
+    '--sub',
+    'DE-BY',
+    '--json'
+  ]);
+  const byOut = JSON.parse(byStdout);
+  assert.equal(byOut.subdivision, 'DE-BY');
+  assert.equal(byOut.count, 13);
+
+  await assert.rejects(
+    () => execFileAsync(process.execPath, [CLI_PATH, 'holidays', 'DE', '2026', '--unknown-flag']),
+    (err) => {
+      assert.equal(err.code, 2);
+      return true;
+    }
+  );
 });

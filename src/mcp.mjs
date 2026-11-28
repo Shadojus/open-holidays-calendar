@@ -4,8 +4,9 @@
  * Protocol version: 2024-11-05 (JSON-RPC 2.0 over stdio)
  */
 
+import fs from 'node:fs';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   listCountries,
   holidaysForYear,
@@ -345,9 +346,21 @@ export function startMcpStdio() {
   });
 }
 
-const isMain =
-  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    const entryReal = fs.realpathSync(process.argv[1]);
+    const selfReal = fs.realpathSync(fileURLToPath(metaUrl));
+    return pathToFileURL(entryReal).href === pathToFileURL(selfReal).href;
+  } catch {
+    try {
+      return pathToFileURL(process.argv[1]).href === metaUrl;
+    } catch {
+      return false;
+    }
+  }
+}
 
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   startMcpStdio();
 }

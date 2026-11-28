@@ -20,7 +20,6 @@ DateInput = Union[str, datetime.date, datetime.datetime]
 
 ALLOWED_LIVE_HOSTS: tuple[str, ...] = (
     "ferien-api.de",
-    "date.nager.at",
     "openholidaysapi.org",
 )
 
@@ -1789,10 +1788,12 @@ def subdivision_matrix(country: str = "DE", year: int = 2026) -> dict[str, Any]:
 # School Holidays (Offline Seed + Deterministic Synthesis + Allowlisted Live)
 # ---------------------------------------------------------------------------
 
-def _load_bundled_seed() -> dict[str, Any] | None:
-    """Attempt to load data/seed.json if present in the project tree."""
+def load_seed_json() -> dict[str, Any] | None:
+    """Load bundled seed.json from package data first, falling back to repo data/seed.json."""
+    pkg_dir = Path(__file__).resolve().parent
     candidates = [
-        Path(__file__).resolve().parent.parent.parent / "data" / "seed.json",
+        pkg_dir / "seed.json",
+        pkg_dir.parent.parent / "data" / "seed.json",
         Path.cwd() / "data" / "seed.json",
     ]
     for p in candidates:
@@ -1803,6 +1804,9 @@ def _load_bundled_seed() -> dict[str, Any] | None:
             except Exception:
                 pass
     return None
+
+
+_load_bundled_seed = load_seed_json
 
 
 def synthesize_school_holidays(country: str, subdivision: str | None, year: int) -> list[dict[str, Any]]:
@@ -1889,44 +1893,131 @@ def assert_allowed_url(url_str: str) -> urllib.parse.ParseResult:
     return parsed
 
 
+def _normalize_openholidays_payload(
+    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
+) -> list[dict[str, Any]]:
+    results = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        subs = [s.get("code") for s in (item.get("subdivisions") or []) if isinstance(s, dict) and s.get("code")]
+        if subdivision and not item.get("nationwide") and subs and subdivision not in subs:
+            continue
+        start_raw = str(item.get("startDate") or item.get("start") or "")[:10]
+        end_raw = str(item.get("endDate") or item.get("end") or start_raw)[:10]
+        names = item.get("name")
+        if isinstance(names, list) and names:
+            en_entry = next((n for n in names if isinstance(n, dict) and n.get("language") == "EN"), names[0])
+            loc_entry = next((n for n in names if isinstance(n, dict) and n.get("language") == country), names[0])
+            name_text = str(en_entry.get("text") or "School Holiday") if isinstance(en_entry, dict) else "School Holiday"
+            local_text = str(loc_entry.get("text") or name_text) if isinstance(loc_entry, dict) else name_text
+        else:
+            name_text = str(names or "School Holiday")
+            local_text = name_text
+        results.append({
+            "country": country,
+            "subdivision": subdivision or (subs[0] if subs else f"{country}-ALL"),
+            "year": int(start_raw[:4]) if len(start_raw) >= 4 and start_raw[:4].isdigit() else year,
+            "name": name_text,
+            "localName": local_text,
+            "startDate": start_raw,
+            "endDate": end_raw,
+            "nationwide": bool(item.get("nationwide")),
+            "source": "openholidaysapi.org",
+        })
+    return results
+
+
+def fetch_openholidays_live(
+    country: str = "DE",
+    subdivision: str | None = None,
+    year: int = 2026,
+    endpoint: str = "SchoolHolidays",
+    language_iso_code: str = "EN",
+    timeout_sec: float = 15.0,
+    fetch_fn: Callable[[str], bytes] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch live school or public holidays from allowlisted openholidaysapi.org."""
+    ep = "PublicHolidays" if endpoint == "PublicHolidays" else "SchoolHolidays"
+    country_code, sub_code = normalize_location(country, subdivision)
+    Y = int(year)
+    lang = language_iso_code.strip().upper() or "EN"
+    url = (
+        f"https://openholidaysapi.org/{ep}?countryIsoCode={urllib.parse.quote(country_code)}"
+        f"&validFrom={Y:04d}-01-01&validTo={Y:04d}-12-31&languageIsoCode={urllib.parse.quote(lang)}"
+    )
+    if sub_code:
+        url += f"&subdivisionCode={urllib.parse.quote(sub_code)}"
+    assert_allowed_url(url)
+    if fetch_fn is not None:
+        body = fetch_fn(url)
+    else:
+        req = urllib.request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            body = resp.read()
+    data = json.loads(body.decode("utf-8"))
+    if not isinstance(data, list):
+        raise ValueError("Expected openholidaysapi.org response to be a JSON array")
+    return _normalize_openholidays_payload(data, country_code, sub_code, Y)
+
+
 def school_holidays(
     country: str = "DE",
-    subdivision: str = "DE-BY",
+    subdivision: str | None = None,
     year: int = 2026,
     live: bool = False,
-    timeout_sec: float = 3.0,
+    timeout_sec: float = 15.0,
     fetch_fn: Callable[[str], bytes] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Retrieve school holiday windows for a country/subdivision/year.
     Uses offline seed data or deterministic synthesis by default.
-    When live=True and country=='DE', fetches from ferien-api.de (allowlisted HTTPS) with offline fallback.
+    When live=True, fetches from ferien-api.de (for DE) and/or openholidaysapi.org (allowlisted HTTPS) with offline fallback.
     """
-    country_code, sub_code = normalize_location(country, subdivision)
+    eff_sub = subdivision if subdivision is not None else ("DE-BY" if str(country).strip().upper() == "DE" else None)
+    country_code, sub_code = normalize_location(country, eff_sub)
     Y = int(year)
 
-    if live and country_code == "DE":
-        state_short = sub_code.replace("DE-", "") if sub_code else "BY"
-        url = f"https://ferien-api.de/api/v1/holidays/{urllib.parse.quote(state_short)}/{Y}"
-        assert_allowed_url(url)
+    if live:
+        if country_code == "DE":
+            state_short = sub_code.replace("DE-", "") if sub_code else "BY"
+            url = f"https://ferien-api.de/api/v1/holidays/{urllib.parse.quote(state_short)}/{Y}"
+            assert_allowed_url(url)
+            try:
+                if fetch_fn is not None:
+                    body = fetch_fn(url)
+                else:
+                    req = urllib.request.Request(
+                        url,
+                        headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
+                    )
+                    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                        body = resp.read()
+                data = json.loads(body.decode("utf-8"))
+                if isinstance(data, list) and data:
+                    return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)
+            except Exception:
+                pass
+
         try:
-            if fetch_fn is not None:
-                body = fetch_fn(url)
-            else:
-                req = urllib.request.Request(
-                    url,
-                    headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
-                )
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                    body = resp.read()
-            data = json.loads(body.decode("utf-8"))
-            if isinstance(data, list) and data:
-                return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)
+            target_sub = (sub_code or "DE-BY") if country_code == "DE" else sub_code
+            oh_windows = fetch_openholidays_live(
+                country=country_code,
+                subdivision=target_sub,
+                year=Y,
+                endpoint="SchoolHolidays",
+                timeout_sec=timeout_sec,
+                fetch_fn=fetch_fn,
+            )
+            if oh_windows:
+                return oh_windows
         except Exception:
-            # Fallback to offline on network/parsing failure
             pass
 
-    seed = _load_bundled_seed()
+    seed = load_seed_json()
     if seed and "schoolHolidays" in seed:
         matches = [
             w for w in seed["schoolHolidays"]

@@ -4,7 +4,6 @@
   "generatedAt": "2026-01-01T00:00:00.000Z",
   "allowedLiveHosts": [
     "ferien-api.de",
-    "date.nager.at",
     "openholidaysapi.org"
   ],
   "sources": [

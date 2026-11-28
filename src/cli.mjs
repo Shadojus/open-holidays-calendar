@@ -3,7 +3,8 @@
  * @shadojus/open-holidays-calendar — Command-Line Interface (CLI)
  */
 
-import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   listCountries,
   holidaysForYear,
@@ -38,19 +39,20 @@ Commands:
   easter <year>                                   Compute Gregorian & Orthodox Easter Sunday
 
 Flags:
-  --subdivision, -s <CODE>  ISO 3166-2 subdivision code (e.g. DE-BY, AT-9, CH-ZH, GB-SCT)
-  --year, -y <YYYY>         Target year (default: 2026)
-  --inclusive               Include endDate when running 'between'
-  --live                    Allow live HTTPS fetch from ferien-api.de for German school breaks
-  --json                    Emit machine-readable JSON output
-  --mcp                     Launch MCP 2024-11-05 JSON-RPC 2.0 server over stdio
-  --serve [--port 3000]     Launch HTTP REST API server
-  --version, -v             Print version
-  --help, -h                Show this help text
+  --subdivision, --sub, -s <CODE>  ISO 3166-2 subdivision code (e.g. DE-BY, AT-9, CH-ZH, GB-SCT)
+  --year, -y <YYYY>                Target year (default: 2026)
+  --inclusive                      Include endDate when running 'between'
+  --live                           Allow live HTTPS fetch from ferien-api.de / openholidaysapi.org
+  --json                           Emit machine-readable JSON output
+  --mcp                            Launch MCP 2024-11-05 JSON-RPC 2.0 server over stdio
+  --serve [--port 3000]            Launch HTTP REST API server
+  --version, -v                    Print version
+  --help, -h                       Show this help text
 `.trim();
 
 function parseFlags(argv) {
   const positional = [];
+  const unknownFlags = [];
   const flags = {
     json: false,
     mcp: false,
@@ -74,29 +76,54 @@ function parseFlags(argv) {
     else if (arg === '--live') flags.live = true;
     else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--version' || arg === '-v') flags.version = true;
-    else if ((arg === '--subdivision' || arg === '-s') && argv[i + 1]) {
-      flags.subdivision = argv[++i];
-    } else if ((arg === '--country' || arg === '-c') && argv[i + 1]) {
-      flags.country = argv[++i];
-    } else if ((arg === '--year' || arg === '-y') && argv[i + 1]) {
-      flags.year = Number(argv[++i]);
-    } else if (arg === '--port' && argv[i + 1]) {
-      flags.port = Number(argv[++i]);
-    } else if (arg.startsWith('--subdivision=')) {
-      flags.subdivision = arg.split('=')[1];
+    else if (arg === '--subdivision' || arg === '--sub' || arg === '-s') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        flags.subdivision = argv[++i];
+      } else {
+        unknownFlags.push(arg);
+      }
+    } else if (arg === '--country' || arg === '-c') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        flags.country = argv[++i];
+      } else {
+        unknownFlags.push(arg);
+      }
+    } else if (arg === '--year' || arg === '-y') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        flags.year = Number(argv[++i]);
+      } else {
+        unknownFlags.push(arg);
+      }
+    } else if (arg === '--port' || arg === '-p') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        flags.port = Number(argv[++i]);
+      } else {
+        unknownFlags.push(arg);
+      }
+    } else if (arg.startsWith('--subdivision=') || arg.startsWith('--sub=')) {
+      flags.subdivision = arg.slice(arg.indexOf('=') + 1);
     } else if (arg.startsWith('--country=')) {
-      flags.country = arg.split('=')[1];
+      flags.country = arg.slice(arg.indexOf('=') + 1);
     } else if (arg.startsWith('--year=')) {
-      flags.year = Number(arg.split('=')[1]);
+      flags.year = Number(arg.slice(arg.indexOf('=') + 1));
+    } else if (arg.startsWith('--port=')) {
+      flags.port = Number(arg.slice(arg.indexOf('=') + 1));
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1 && !/^-\d+(\.\d+)?$/.test(arg))) {
+      unknownFlags.push(arg);
     } else {
       positional.push(arg);
     }
   }
-  return { positional, flags };
+  return { positional, flags, unknownFlags };
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
-  const { positional, flags } = parseFlags(argv);
+  const { positional, flags, unknownFlags } = parseFlags(argv);
+
+  if (unknownFlags.length > 0) {
+    console.error(`Unknown or invalid option: ${unknownFlags.join(', ')}`);
+    return 2;
+  }
 
   if (flags.mcp) {
     startMcpStdio();
@@ -113,10 +140,12 @@ export async function runCli(argv = process.argv.slice(2)) {
     return 0;
   }
 
-  if (flags.serve) {
+  if (flags.serve || positional[0] === 'serve') {
     const server = createServer();
     server.listen(flags.port, () => {
-      console.log(`@shadojus/open-holidays-calendar listening on http://localhost:${flags.port}`);
+      const addr = server.address();
+      const boundPort = typeof addr === 'object' && addr ? addr.port : flags.port;
+      console.log(`@shadojus/open-holidays-calendar listening on http://localhost:${boundPort}`);
     });
     return 0;
   }
@@ -226,7 +255,10 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (cmd === 'school') {
     const countryArg = flags.country || positional[1] || 'DE';
-    const subArg = flags.subdivision || positional[2] || 'DE-BY';
+    const subArg =
+      flags.subdivision ||
+      positional[2] ||
+      (String(countryArg).trim().toUpperCase() === 'DE' ? 'DE-BY' : null);
     const yearArg = flags.year || (positional[3] ? Number(positional[3]) : 2026);
     const res = await fetchSchoolHolidays({
       country: countryArg,
@@ -265,10 +297,22 @@ export async function runCli(argv = process.argv.slice(2)) {
   return 1;
 }
 
-const isMain =
-  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    const entryReal = fs.realpathSync(process.argv[1]);
+    const selfReal = fs.realpathSync(fileURLToPath(metaUrl));
+    return pathToFileURL(entryReal).href === pathToFileURL(selfReal).href;
+  } catch {
+    try {
+      return pathToFileURL(process.argv[1]).href === metaUrl;
+    } catch {
+      return false;
+    }
+  }
+}
 
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   runCli().then((code) => {
     if (code !== 0) process.exitCode = code;
   }).catch((err) => {

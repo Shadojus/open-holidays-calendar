@@ -47,7 +47,6 @@ const SOURCES_PATH = path.join(DATA_DIR, 'SOURCES.json');
 
 export const ALLOWED_LIVE_HOSTS = Object.freeze([
   'ferien-api.de',
-  'date.nager.at',
   'openholidaysapi.org'
 ]);
 
@@ -502,9 +501,107 @@ function synthesizeSchoolHolidays(country, subdivision, year) {
 }
 
 /**
+ * Normalize raw openholidaysapi.org SchoolHolidays or PublicHolidays JSON array.
+ * @param {Array<object>} payload
+ * @param {string} country
+ * @param {string | null} subdivision
+ * @param {number} year
+ * @returns {Array<object>}
+ */
+export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivision = null, year = 2026) {
+  if (!Array.isArray(payload)) {
+    throw new TypeError('Expected openholidaysapi.org response to be a JSON array');
+  }
+  const results = [];
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') continue;
+    const subs = Array.isArray(item.subdivisions)
+      ? item.subdivisions.map((s) => s?.code).filter(Boolean)
+      : [];
+    if (subdivision && !item.nationwide && subs.length > 0 && !subs.includes(subdivision)) {
+      continue;
+    }
+    const startRaw = String(item.startDate || item.start || '').slice(0, 10);
+    const endRaw = String(item.endDate || item.end || startRaw).slice(0, 10);
+    let nameText = 'School Holiday';
+    if (Array.isArray(item.name) && item.name.length > 0) {
+      const enEntry = item.name.find((n) => n?.language === 'EN') || item.name[0];
+      const localEntry = item.name.find((n) => n?.language === country) || item.name[0];
+      nameText = String(enEntry?.text || localEntry?.text || nameText);
+      const localText = String(localEntry?.text || nameText);
+      results.push({
+        country,
+        subdivision: subdivision || subs[0] || `${country}-ALL`,
+        year: Number(startRaw.slice(0, 4) || year),
+        name: nameText,
+        localName: localText,
+        startDate: startRaw,
+        endDate: endRaw,
+        nationwide: Boolean(item.nationwide),
+        source: 'openholidaysapi.org'
+      });
+    } else {
+      const rawName = String(item.name || 'School Holiday');
+      results.push({
+        country,
+        subdivision: subdivision || subs[0] || `${country}-ALL`,
+        year: Number(startRaw.slice(0, 4) || year),
+        name: rawName,
+        localName: rawName,
+        startDate: startRaw,
+        endDate: endRaw,
+        nationwide: Boolean(item.nationwide),
+        source: 'openholidaysapi.org'
+      });
+    }
+  }
+  return results;
+}
+
+/**
+ * Fetch live school or public holidays from allowlisted `https://openholidaysapi.org/{SchoolHolidays|PublicHolidays}`.
+ * @param {object} [options] `{ type?: 'SchoolHolidays' | 'PublicHolidays', country?: string, subdivision?: string | null, year?: number, languageIsoCode?: string, fetchImpl?: Function, timeoutMs?: number }`
+ * @returns {Promise<Array<object>>}
+ */
+export async function fetchOpenHolidaysLive(options = {}) {
+  const endpoint = options.type === 'PublicHolidays' ? 'PublicHolidays' : 'SchoolHolidays';
+  const { country, subdivision } = normalizeLocation(
+    options.country || 'DE',
+    options.subdivision || null
+  );
+  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const lang = String(options.languageIsoCode || 'EN').toUpperCase();
+  const fetchFn = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchFn !== 'function') {
+    throw new Error('No fetch implementation available');
+  }
+  const timeoutMs = options.timeoutMs || 15000;
+  let rawUrl = `https://openholidaysapi.org/${endpoint}?countryIsoCode=${encodeURIComponent(country)}&validFrom=${year}-01-01&validTo=${year}-12-31&languageIsoCode=${encodeURIComponent(lang)}`;
+  if (subdivision) {
+    rawUrl += `&subdivisionCode=${encodeURIComponent(subdivision)}`;
+  }
+  const url = assertAllowedUrl(rawUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(url.toString(), {
+      headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/1.0.0' },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      throw new Error(`Upstream HTTP ${res.status} from openholidaysapi.org`);
+    }
+    const json = await res.json();
+    return normalizeOpenHolidaysPayload(json, country, subdivision, year);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Retrieve school holiday windows for a country/subdivision/year.
- * Uses offline data/seed.json by default. When `live: true` and `country === 'DE'`,
- * queries `https://ferien-api.de/api/v1/holidays/{state}/{year}` (allowlisted) with automatic offline fallback.
+ * Uses offline data/seed.json by default. When `live: true`, queries allowlisted
+ * `ferien-api.de` (for DE) and/or `openholidaysapi.org` with automatic offline fallback.
  * @param {object} [options] `{ country?: string, subdivision?: string, year?: number, live?: boolean, fetchImpl?: Function, timeoutMs?: number }`
  * @returns {Promise<{ country: string, subdivision: string | null, year: number, source: string, windows: Array<object> }> | Array<object>}
  */
@@ -531,7 +628,7 @@ export function schoolHolidays(options = {}) {
 
 /**
  * Async school holiday resolver supporting optional live HTTPS fetch from `https://ferien-api.de/api/v1/holidays/{state}/{year}`
- * with strict host allowlist validation and offline seed fallback.
+ * and `https://openholidaysapi.org/SchoolHolidays` with strict host allowlist validation and offline seed fallback.
  * @param {object} [options]
  * @returns {Promise<{ country: string, subdivision: string | null, year: number, mode: string, windows: Array<object> }>}
  */
@@ -543,35 +640,62 @@ export async function fetchSchoolHolidays(options = {}) {
   const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
   const live = Boolean(options.live);
   const fetchFn = options.fetchImpl || globalThis.fetch;
+  const timeoutMs = options.timeoutMs || 15000;
 
-  if (live && country === 'DE' && typeof fetchFn === 'function') {
-    const stateShort = subdivision ? subdivision.replace(/^DE-/, '') : 'BY';
-    const url = assertAllowedUrl(
-      `https://ferien-api.de/api/v1/holidays/${encodeURIComponent(stateShort)}/${encodeURIComponent(String(year))}`
-    );
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), options.timeoutMs || 4000);
+  if (live && typeof fetchFn === 'function') {
+    if (country === 'DE') {
+      const stateShort = subdivision ? subdivision.replace(/^DE-/, '') : 'BY';
+      const url = assertAllowedUrl(
+        `https://ferien-api.de/api/v1/holidays/${encodeURIComponent(stateShort)}/${encodeURIComponent(String(year))}`
+      );
       try {
-        const res = await fetchFn(url.toString(), {
-          headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/1.0.0' },
-          signal: controller.signal
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const windows = normalizeFerienApiPayload(json, country, `DE-${stateShort}`, year);
-          if (windows.length > 0) {
-            return {
-              country,
-              subdivision: `DE-${stateShort}`,
-              year,
-              mode: 'live',
-              windows
-            };
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetchFn(url.toString(), {
+            headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/1.0.0' },
+            signal: controller.signal
+          });
+          if (res.ok) {
+            const json = await res.json();
+            const windows = normalizeFerienApiPayload(json, country, `DE-${stateShort}`, year);
+            if (windows.length > 0) {
+              return {
+                country,
+                subdivision: `DE-${stateShort}`,
+                year,
+                mode: 'live',
+                windows
+              };
+            }
           }
+        } finally {
+          clearTimeout(timer);
         }
-      } finally {
-        clearTimeout(timer);
+      } catch {
+        // Fallback to openholidaysapi.org or offline seed on network error or timeout
+      }
+    }
+
+    try {
+      const targetSub = country === 'DE' ? (subdivision || 'DE-BY') : subdivision;
+      const windows = await fetchOpenHolidaysLive({
+        type: 'SchoolHolidays',
+        country,
+        subdivision: targetSub,
+        year,
+        languageIsoCode: 'EN',
+        fetchImpl: fetchFn,
+        timeoutMs
+      });
+      if (windows.length > 0) {
+        return {
+          country,
+          subdivision: targetSub,
+          year,
+          mode: 'live',
+          windows
+        };
       }
     } catch {
       // Fallback to offline seed on network error or timeout

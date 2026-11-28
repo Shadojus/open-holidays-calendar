@@ -21,6 +21,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const SEED_PATH = path.join(ROOT_DIR, 'data', 'seed.json');
+const PY_SEED_PATH = path.join(ROOT_DIR, 'python', 'shadojus_holidays_calendar', 'seed.json');
 const SOURCES_PATH = path.join(ROOT_DIR, 'data', 'SOURCES.json');
 
 /**
@@ -183,8 +184,8 @@ function main() {
   const serialized = JSON.stringify(payload, null, 2) + '\n';
 
   if (checkOnly) {
-    if (!fs.existsSync(SEED_PATH)) {
-      console.error(`Missing ${SEED_PATH}. Run node tools/build-data.mjs first.`);
+    if (!fs.existsSync(SEED_PATH) || !fs.existsSync(PY_SEED_PATH)) {
+      console.error(`Missing ${SEED_PATH} or ${PY_SEED_PATH}. Run node tools/build-data.mjs first.`);
       process.exit(1);
     }
     const existing = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8'));
@@ -204,8 +205,10 @@ function main() {
 
   fs.mkdirSync(path.dirname(SEED_PATH), { recursive: true });
   fs.writeFileSync(SEED_PATH, serialized, 'utf8');
+  fs.mkdirSync(path.dirname(PY_SEED_PATH), { recursive: true });
+  fs.writeFileSync(PY_SEED_PATH, serialized, 'utf8');
   console.log(
-    `[build:data] Wrote ${SEED_PATH} (${payload.countryCount} countries, ${payload.schoolHolidays.length} school holiday windows).`
+    `[build:data] Wrote ${SEED_PATH} & ${PY_SEED_PATH} (${payload.countryCount} countries, ${payload.schoolHolidays.length} school holiday windows).`
   );
 }
 

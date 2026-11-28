@@ -11,7 +11,8 @@
 
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   listCountries,
   listSources,
@@ -208,7 +209,7 @@ export const OPENAPI_SPEC = {
     '/v1/school-holidays': {
       get: {
         operationId: 'getSchoolHolidays',
-        summary: 'Retrieve school holiday windows (offline seed with optional live ferien-api.de refresh)',
+        summary: 'Retrieve school holiday windows (offline seed with optional live ferien-api.de / openholidaysapi.org refresh)',
         parameters: [
           { name: 'country', in: 'query', required: false, schema: { type: 'string', default: 'DE' } },
           { name: 'subdivision', in: 'query', required: false, schema: { type: 'string' } },
@@ -218,6 +219,20 @@ export const OPENAPI_SPEC = {
         responses: {
           '200': { description: 'School holiday windows' },
           '400': { description: 'Invalid query parameters' }
+        }
+      }
+    },
+    '/v1/matrix': {
+      get: {
+        operationId: 'getSubdivisionMatrix',
+        summary: 'Compare statutory holiday applicability across all subdivisions of a country',
+        parameters: [
+          { name: 'country', in: 'query', required: false, schema: { type: 'string', default: 'DE' } },
+          { name: 'year', in: 'query', required: false, schema: { type: 'integer', default: 2026 } }
+        ],
+        responses: {
+          '200': { description: 'Subdivision holiday comparison matrix' },
+          '400': { description: 'Invalid country or year' }
         }
       }
     }
@@ -233,7 +248,7 @@ function sendJson(req, res, statusCode, payload, rateInfo) {
     'Cache-Control': 'public, max-age=60',
     ETag: etag,
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, If-None-Match'
   };
 
@@ -251,12 +266,16 @@ function sendJson(req, res, statusCode, payload, rateInfo) {
 
   headers['Content-Length'] = Buffer.byteLength(body);
   res.writeHead(statusCode, headers);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   res.end(body);
 }
 
 /**
  * Create an HTTP server instance for `@shadojus/open-holidays-calendar`.
- * @param {{ maxRequests?: number, windowMs?: number, fetchImpl?: Function }} [options]
+ * @param {{ maxRequests?: number, windowMs?: number, trustProxy?: boolean, fetchImpl?: Function }} [options]
  * @returns {import('node:http').Server}
  */
 export function createServer(options = {}) {
@@ -264,19 +283,20 @@ export function createServer(options = {}) {
     maxRequests: options.maxRequests ?? 120,
     windowMs: options.windowMs ?? 60_000
   });
+  const trustProxy = options.trustProxy === true;
 
   const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, If-None-Match'
       });
       res.end();
       return;
     }
 
-    const forwarded = req.headers['x-forwarded-for'];
+    const forwarded = trustProxy ? req.headers['x-forwarded-for'] : undefined;
     const clientIp =
       typeof forwarded === 'string' && forwarded.trim()
         ? forwarded.split(',')[0].trim()
@@ -291,15 +311,20 @@ export function createServer(options = {}) {
       });
       res.writeHead(429, {
         'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
         'Retry-After': String(rateInfo.retryAfterSec),
         'X-RateLimit-Limit': String(rateInfo.limit),
         'X-RateLimit-Remaining': '0'
       });
-      res.end(body);
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(body);
+      }
       return;
     }
 
-    if (req.method !== 'GET') {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
       sendJson(req, res, 405, { error: 'Method Not Allowed' }, rateInfo);
       return;
     }
@@ -491,7 +516,8 @@ export function createServer(options = {}) {
         const subParam = url.searchParams.get('subdivision');
         const yearParam = url.searchParams.get('year');
         const year = yearParam ? Number(yearParam) : 2026;
-        const live = url.searchParams.get('live') === 'true';
+        const liveParam = url.searchParams.get('live');
+        const live = liveParam === 'true' || liveParam === '1';
         const result = await fetchSchoolHolidays({
           country: countryParam,
           subdivision: subParam,
@@ -538,13 +564,27 @@ export function createServer(options = {}) {
   return server;
 }
 
-const isMain =
-  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+function isMainModule(metaUrl) {
+  if (!process.argv[1]) return false;
+  try {
+    const entryReal = fs.realpathSync(process.argv[1]);
+    const selfReal = fs.realpathSync(fileURLToPath(metaUrl));
+    return pathToFileURL(entryReal).href === pathToFileURL(selfReal).href;
+  } catch {
+    try {
+      return pathToFileURL(process.argv[1]).href === metaUrl;
+    } catch {
+      return false;
+    }
+  }
+}
 
-if (isMain) {
-  const port = Number(process.env.PORT || 3000);
+if (isMainModule(import.meta.url)) {
+  const port = Number(process.env.PORT ?? 3000);
   const server = createServer();
   server.listen(port, () => {
-    console.log(`@shadojus/open-holidays-calendar HTTP server listening on http://localhost:${port}`);
+    const addr = server.address();
+    const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+    console.log(`@shadojus/open-holidays-calendar HTTP server listening on http://localhost:${boundPort}`);
   });
 }

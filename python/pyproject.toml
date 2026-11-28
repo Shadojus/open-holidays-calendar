@@ -21,3 +21,6 @@ open-holidays-calendar-py = "shadojus_holidays_calendar.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["shadojus_holidays_calendar*"]
+
+[tool.setuptools.package-data]
+shadojus_holidays_calendar = ["seed.json"]

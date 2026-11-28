@@ -29,6 +29,7 @@ from shadojus_holidays_calendar import (
     japanese_autumnal_equinox,
     japanese_vernal_equinox,
     list_countries,
+    load_seed_json,
     next_business_day,
     normalize_location,
     nth_weekday,
@@ -247,6 +248,31 @@ class TestHolidaysCalendar(unittest.TestCase):
         data = json.loads(proc.stdout)
         hol_list = data["holidays"] if isinstance(data, dict) and "holidays" in data else data
         self.assertTrue(any(h["localName"] == "Buß- und Bettag" for h in hol_list))
+
+        # Verify --sub alias returns 13 Bavaria holidays and load_seed_json loads bundled seed.json
+        seed = load_seed_json()
+        self.assertIsNotNone(seed)
+        self.assertGreaterEqual(len(seed.get("schoolHolidays", [])), 70)
+
+        proc_by = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "shadojus_holidays_calendar.cli",
+                "holidays",
+                "DE",
+                "2026",
+                "--sub",
+                "DE-BY",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        data_by = json.loads(proc_by.stdout)
+        self.assertEqual(data_by["count"], 13)
 
 
 if __name__ == "__main__":

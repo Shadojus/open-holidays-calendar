@@ -50,14 +50,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_hols = subparsers.add_parser("holidays", help="List statutory public holidays for a country/year")
     p_hols.add_argument("country", nargs="?", default="DE", help="ISO country code (e.g. DE, US, GB-ENG)")
     p_hols.add_argument("year", nargs="?", type=int, default=2026, help="Target calendar year (default: 2026)")
-    p_hols.add_argument("-s", "--subdivision", default=None, help="Subdivision code (e.g. DE-BY, AT-9)")
+    p_hols.add_argument("-s", "--sub", "--subdivision", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY, AT-9)")
     p_hols.add_argument("--json", action="store_true", help="Emit JSON")
 
     # check
     p_check = subparsers.add_parser("check", help="Check whether a date is a holiday or business day")
     p_check.add_argument("date", help="ISO date string (YYYY-MM-DD)")
     p_check.add_argument("country", nargs="?", default="DE", help="ISO country code (default: DE)")
-    p_check.add_argument("-s", "--subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
+    p_check.add_argument("-s", "--sub", "--subdivision", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
     p_check.add_argument("--json", action="store_true", help="Emit JSON")
 
     # between
@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_between.add_argument("start", help="Start date (YYYY-MM-DD)")
     p_between.add_argument("end", help="End date (YYYY-MM-DD)")
     p_between.add_argument("country", nargs="?", default="DE", help="ISO country code (default: DE)")
-    p_between.add_argument("-s", "--subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
+    p_between.add_argument("-s", "--sub", "--subdivision", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
     p_between.add_argument("--inclusive", action="store_true", help="Include end date in calculation")
     p_between.add_argument("--json", action="store_true", help="Emit JSON")
 
@@ -74,13 +74,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("date", help="Start date (YYYY-MM-DD)")
     p_add.add_argument("days", type=int, help="Number of business days to add (positive) or subtract (negative)")
     p_add.add_argument("country", nargs="?", default="DE", help="ISO country code (default: DE)")
-    p_add.add_argument("-s", "--subdivision", default=None, help="Subdivision code")
+    p_add.add_argument("-s", "--sub", "--subdivision", dest="subdivision", default=None, help="Subdivision code")
     p_add.add_argument("--json", action="store_true", help="Emit JSON")
 
     # school
     p_school = subparsers.add_parser("school", help="Get school holiday windows")
     p_school.add_argument("--country", "-c", default="DE", help="Country code (default: DE)")
-    p_school.add_argument("--subdivision", "-s", default="DE-BY", help="Subdivision code (default: DE-BY)")
+    p_school.add_argument("--subdivision", "--sub", "-s", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
     p_school.add_argument("--year", "-y", type=int, default=2026, help="Target year (default: 2026)")
     p_school.add_argument("--live", action="store_true", help="Allow live HTTPS fetch from ferien-api.de")
     p_school.add_argument("--json", action="store_true", help="Emit JSON")
