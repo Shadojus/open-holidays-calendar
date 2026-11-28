@@ -1,0 +1,1940 @@
+"""
+shadojus_holidays_calendar.engine
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Pure-Python zero-dependency engine for Computus, statutory public holidays across
+30+ countries, school breaks, and business-day / SLA calculations.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Sequence, Union
+
+DateInput = Union[str, datetime.date, datetime.datetime]
+
+ALLOWED_LIVE_HOSTS: tuple[str, ...] = (
+    "ferien-api.de",
+    "date.nager.at",
+    "openholidaysapi.org",
+)
+
+WEEKDAY_NAME_TO_INT: dict[str, int] = {
+    "mon": 0, "monday": 0,
+    "tue": 1, "tues": 1, "tuesday": 1,
+    "wed": 2, "wednesday": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
+    "fri": 4, "friday": 4,
+    "sat": 5, "saturday": 5,
+    "sun": 6, "sunday": 6,
+}
+
+
+def parse_date(value: DateInput) -> datetime.date:
+    """Parse a date string (YYYY-MM-DD) or datetime.date instance into a datetime.date."""
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if not isinstance(value, str):
+        raise TypeError(f"Expected date string YYYY-MM-DD or datetime.date, got {type(value).__name__}")
+    s = value.strip()
+    match = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
+    if not match:
+        raise ValueError(f"Invalid ISO date format '{value}'. Expected YYYY-MM-DD.")
+    y, m, d = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    return datetime.date(y, m, d)
+
+
+def to_iso_date(value: DateInput) -> str:
+    """Return ISO-formatted date string YYYY-MM-DD."""
+    return parse_date(value).isoformat()
+
+
+def gregorian_easter(year: int) -> datetime.date:
+    """
+    Exact Meeus/Jones/Butcher Gregorian Easter Sunday calculation.
+    Valid for all Gregorian calendar years (1583..9999).
+    Returns datetime.date.
+    """
+    Y = int(year)
+    if Y < 1583 or Y > 9999:
+        raise ValueError(f"Gregorian Easter requires year in 1583..9999, got {year}")
+    a = Y % 19
+    b = Y // 100
+    c = Y % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return datetime.date(Y, month, day)
+
+
+def orthodox_easter(year: int) -> datetime.date:
+    """
+    Exact Meeus Julian Easter Sunday converted to the Gregorian calendar (Orthodox Easter).
+    Returns datetime.date.
+    """
+    Y = int(year)
+    if Y < 1583 or Y > 9999:
+        raise ValueError(f"Orthodox Easter requires year in 1583..9999, got {year}")
+    a = Y % 4
+    b = Y % 7
+    c = Y % 19
+    d = (19 * c + 15) % 30
+    e = (2 * a + 4 * b - d + 34) % 7
+    month = (d + e + 114) // 31
+    day = ((d + e + 114) % 31) + 1
+    # Secular difference between Julian and Gregorian calendars
+    century_shift = (Y // 100) - (Y // 400) - 2
+    julian_base = datetime.date(Y, month, day)
+    return julian_base + datetime.timedelta(days=century_shift)
+
+
+def _resolve_weekday(weekday: int | str) -> int:
+    """Convert int or weekday string into 0..6 (where Monday=0, Sunday=6)."""
+    if isinstance(weekday, int):
+        return weekday % 7
+    if isinstance(weekday, str):
+        key = weekday.strip().lower()
+        if key in WEEKDAY_NAME_TO_INT:
+            return WEEKDAY_NAME_TO_INT[key]
+    raise ValueError(f"Unknown weekday: {weekday}. Expected 0..6 (0=Monday) or name ('Mon', 'Thursday', ...).")
+
+
+def nth_weekday(year: int, month: int, weekday: int | str, n: int) -> datetime.date:
+    """
+    Calculate the nth occurrence of a weekday in a given month.
+    weekday: 0..6 (0=Monday, ..., 6=Sunday) or string ('Mon', 'Thu', ...).
+    n: 1..5 for 1st..5th occurrence, or -1 for the last occurrence in the month.
+    Returns datetime.date.
+    """
+    Y = int(year)
+    M = int(month)
+    W = _resolve_weekday(weekday)
+    if n > 0:
+        first_day = datetime.date(Y, M, 1)
+        first_w = first_day.weekday()
+        delta = (W - first_w + 7) % 7
+        target_day = 1 + delta + (n - 1) * 7
+        result = datetime.date(Y, M, target_day)
+        if result.month != M:
+            raise ValueError(f"No {n}th occurrence of weekday {W} in {Y:04d}-{M:02d}")
+        return result
+    elif n == -1:
+        # Last occurrence: find last day of month
+        if M == 12:
+            next_first = datetime.date(Y + 1, 1, 1)
+        else:
+            next_first = datetime.date(Y, M + 1, 1)
+        last_day = next_first - datetime.timedelta(days=1)
+        delta = (last_day.weekday() - W + 7) % 7
+        return last_day - datetime.timedelta(days=delta)
+    else:
+        raise ValueError(f"Unsupported n={n}. Use n in 1..5 or n=-1 for last occurrence.")
+
+
+def weekday_before(year: int, month: int, day: int, target_weekday: int | str) -> datetime.date:
+    """Find the date with target_weekday strictly before (year, month, day)."""
+    ref = datetime.date(year, month, day)
+    W = _resolve_weekday(target_weekday)
+    delta = (ref.weekday() - W + 7) % 7
+    if delta == 0:
+        delta = 7
+    return ref - datetime.timedelta(days=delta)
+
+
+def weekday_on_or_after(year: int, month: int, day: int, target_weekday: int | str) -> datetime.date:
+    """Find the date with target_weekday on or after (year, month, day)."""
+    ref = datetime.date(year, month, day)
+    W = _resolve_weekday(target_weekday)
+    delta = (W - ref.weekday() + 7) % 7
+    return ref + datetime.timedelta(days=delta)
+
+
+def japanese_vernal_equinox(year: int) -> datetime.date:
+    """Japanese Vernal Equinox Day (Shunbun no Hi) astronomical formula established by NAOJ."""
+    Y = int(year)
+    if Y <= 1979:
+        d = int(20.8357 + 0.242194 * (Y - 1980) - ((Y - 1983) // 4))
+    elif Y <= 2099:
+        d = int(20.8431 + 0.242194 * (Y - 1980) - ((Y - 1980) // 4))
+    else:
+        d = int(21.851 + 0.242194 * (Y - 1980) - ((Y - 1980) // 4))
+    return datetime.date(Y, 3, d)
+
+
+def japanese_autumnal_equinox(year: int) -> datetime.date:
+    """Japanese Autumnal Equinox Day (Shūbun no Hi) astronomical formula established by NAOJ."""
+    Y = int(year)
+    if Y <= 1979:
+        d = int(23.2588 + 0.242194 * (Y - 1980) - ((Y - 1983) // 4))
+    elif Y <= 2099:
+        d = int(23.2488 + 0.242194 * (Y - 1980) - ((Y - 1980) // 4))
+    else:
+        d = int(24.2488 + 0.242194 * (Y - 1980) - ((Y - 1980) // 4))
+    return datetime.date(Y, 9, d)
+
+
+# ---------------------------------------------------------------------------
+# Country Catalog (32 Countries)
+# Note: weekend in Python is (5, 6) for Saturday/Sunday
+# ---------------------------------------------------------------------------
+COUNTRY_CATALOG: dict[str, dict[str, Any]] = {
+    "DE": {
+        "code": "DE",
+        "name": "Germany",
+        "localName": "Deutschland",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "DE-BW": "Baden-Württemberg",
+            "DE-BY": "Bayern",
+            "DE-BE": "Berlin",
+            "DE-BB": "Brandenburg",
+            "DE-HB": "Bremen",
+            "DE-HH": "Hamburg",
+            "DE-HE": "Hessen",
+            "DE-MV": "Mecklenburg-Vorpommern",
+            "DE-NI": "Niedersachsen",
+            "DE-NW": "Nordrhein-Westfalen",
+            "DE-RP": "Rheinland-Pfalz",
+            "DE-SL": "Saarland",
+            "DE-SN": "Sachsen",
+            "DE-ST": "Sachsen-Anhalt",
+            "DE-SH": "Schleswig-Holstein",
+            "DE-TH": "Thüringen",
+        },
+    },
+    "AT": {
+        "code": "AT",
+        "name": "Austria",
+        "localName": "Österreich",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "AT-1": "Burgenland",
+            "AT-2": "Kärnten",
+            "AT-3": "Niederösterreich",
+            "AT-4": "Oberösterreich",
+            "AT-5": "Salzburg",
+            "AT-6": "Steiermark",
+            "AT-7": "Tirol",
+            "AT-8": "Vorarlberg",
+            "AT-9": "Wien",
+        },
+    },
+    "CH": {
+        "code": "CH",
+        "name": "Switzerland",
+        "localName": "Schweiz / Suisse / Svizzera",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "CH-ZH": "Zürich", "CH-BE": "Bern", "CH-LU": "Luzern", "CH-UR": "Uri",
+            "CH-SZ": "Schwyz", "CH-OW": "Obwalden", "CH-NW": "Nidwalden", "CH-GL": "Glarus",
+            "CH-ZG": "Zug", "CH-FR": "Fribourg", "CH-SO": "Solothurn", "CH-BS": "Basel-Stadt",
+            "CH-BL": "Basel-Landschaft", "CH-SH": "Schaffhausen", "CH-AR": "Appenzell Ausserrhoden",
+            "CH-AI": "Appenzell Innerrhoden", "CH-SG": "St. Gallen", "CH-GR": "Graubünden",
+            "CH-AG": "Aargau", "CH-TG": "Thurgau", "CH-TI": "Ticino", "CH-VD": "Vaud",
+            "CH-VS": "Valais", "CH-NE": "Neuchâtel", "CH-GE": "Genève", "CH-JU": "Jura",
+        },
+    },
+    "FR": {
+        "code": "FR",
+        "name": "France",
+        "localName": "France",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "FR-57": "Moselle (Alsace-Moselle)",
+            "FR-67": "Bas-Rhin (Alsace-Moselle)",
+            "FR-68": "Haut-Rhin (Alsace-Moselle)",
+            "FR-IDF": "Île-de-France",
+        },
+    },
+    "IT": {
+        "code": "IT",
+        "name": "Italy",
+        "localName": "Italia",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "IT-RM": "Roma", "IT-MI": "Milano", "IT-TO": "Torino",
+            "IT-NA": "Napoli", "IT-BZ": "Bolzano / Südtirol",
+        },
+    },
+    "ES": {
+        "code": "ES",
+        "name": "Spain",
+        "localName": "España",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "ES-MD": "Comunidad de Madrid",
+            "ES-CT": "Catalunya",
+            "ES-AN": "Andalucía",
+            "ES-PV": "País Vasco",
+            "ES-VC": "Comunitat Valenciana",
+            "ES-GA": "Galicia",
+        },
+    },
+    "NL": {
+        "code": "NL",
+        "name": "Netherlands",
+        "localName": "Nederland",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "BE": {
+        "code": "BE",
+        "name": "Belgium",
+        "localName": "België / Belgique",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "BE-VLG": "Vlaanderen",
+            "BE-WAL": "Wallonie",
+            "BE-BRU": "Brussels-Capital Region",
+        },
+    },
+    "PL": {
+        "code": "PL",
+        "name": "Poland",
+        "localName": "Polska",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "SE": {
+        "code": "SE",
+        "name": "Sweden",
+        "localName": "Sverige",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "NO": {
+        "code": "NO",
+        "name": "Norway",
+        "localName": "Norge",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "FI": {
+        "code": "FI",
+        "name": "Finland",
+        "localName": "Suomi",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "DK": {
+        "code": "DK",
+        "name": "Denmark",
+        "localName": "Danmark",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "GB": {
+        "code": "GB",
+        "name": "United Kingdom",
+        "localName": "United Kingdom",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "GB-ENG": "England",
+            "GB-WLS": "Wales",
+            "GB-SCT": "Scotland",
+            "GB-NIR": "Northern Ireland",
+        },
+    },
+    "IE": {
+        "code": "IE",
+        "name": "Ireland",
+        "localName": "Éire / Ireland",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "US": {
+        "code": "US",
+        "name": "United States",
+        "localName": "United States",
+        "region": "Americas",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "US-CA": "California", "US-NY": "New York", "US-TX": "Texas",
+            "US-MA": "Massachusetts", "US-IL": "Illinois", "US-FL": "Florida",
+            "US-DC": "District of Columbia",
+        },
+    },
+    "CA": {
+        "code": "CA",
+        "name": "Canada",
+        "localName": "Canada",
+        "region": "Americas",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "CA-ON": "Ontario", "CA-QC": "Québec", "CA-BC": "British Columbia",
+            "CA-AB": "Alberta", "CA-NS": "Nova Scotia",
+        },
+    },
+    "AU": {
+        "code": "AU",
+        "name": "Australia",
+        "localName": "Australia",
+        "region": "Oceania",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "AU-NSW": "New South Wales", "AU-VIC": "Victoria", "AU-QLD": "Queensland",
+            "AU-WA": "Western Australia", "AU-SA": "South Australia", "AU-TAS": "Tasmania",
+            "AU-ACT": "Australian Capital Territory", "AU-NT": "Northern Territory",
+        },
+    },
+    "NZ": {
+        "code": "NZ",
+        "name": "New Zealand",
+        "localName": "Aotearoa / New Zealand",
+        "region": "Oceania",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "NZ-AKL": "Auckland", "NZ-WGN": "Wellington", "NZ-CAN": "Canterbury",
+        },
+    },
+    "JP": {
+        "code": "JP",
+        "name": "Japan",
+        "localName": "日本",
+        "region": "Asia",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "BR": {
+        "code": "BR",
+        "name": "Brazil",
+        "localName": "Brasil",
+        "region": "Americas",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "BR-SP": "São Paulo", "BR-RJ": "Rio de Janeiro",
+        },
+    },
+    "MX": {
+        "code": "MX",
+        "name": "Mexico",
+        "localName": "México",
+        "region": "Americas",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "ZA": {
+        "code": "ZA",
+        "name": "South Africa",
+        "localName": "South Africa",
+        "region": "Africa",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "PT": {
+        "code": "PT",
+        "name": "Portugal",
+        "localName": "Portugal",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "PT-11": "Lisboa", "PT-13": "Porto",
+        },
+    },
+    "CZ": {
+        "code": "CZ",
+        "name": "Czechia",
+        "localName": "Česko",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "HU": {
+        "code": "HU",
+        "name": "Hungary",
+        "localName": "Magyarország",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "RO": {
+        "code": "RO",
+        "name": "Romania",
+        "localName": "România",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "GR": {
+        "code": "GR",
+        "name": "Greece",
+        "localName": "Ελλάδα",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "BG": {
+        "code": "BG",
+        "name": "Bulgaria",
+        "localName": "България",
+        "region": "Europe",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "SG": {
+        "code": "SG",
+        "name": "Singapore",
+        "localName": "Singapore",
+        "region": "Asia",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "KR": {
+        "code": "KR",
+        "name": "South Korea",
+        "localName": "대한민국",
+        "region": "Asia",
+        "weekend": (5, 6),
+        "subdivisions": {},
+    },
+    "IN": {
+        "code": "IN",
+        "name": "India",
+        "localName": "भारत / India",
+        "region": "Asia",
+        "weekend": (5, 6),
+        "subdivisions": {
+            "IN-MH": "Maharashtra", "IN-DL": "Delhi", "IN-KA": "Karnataka",
+        },
+    },
+}
+
+
+def normalize_location(country_input: str, subdivision_input: str | None = None) -> tuple[str, str | None]:
+    """
+    Normalize country code and optional subdivision code.
+    Accepts e.g. 'DE', 'DE-BY' or 'GB-ENG' or ('DE', 'BY').
+    """
+    if not country_input or not isinstance(country_input, str):
+        raise TypeError("Country code must be a non-empty string")
+    raw = country_input.strip().upper()
+    country = raw
+    sub = subdivision_input.strip().upper() if subdivision_input else None
+
+    if "-" in raw and raw not in COUNTRY_CATALOG:
+        parts = raw.split("-", 1)
+        country = parts[0]
+        if not sub:
+            sub = raw
+
+    entry = COUNTRY_CATALOG.get(country)
+    if not entry:
+        supported = ", ".join(COUNTRY_CATALOG.keys())
+        raise ValueError(f"Unsupported country code '{country_input}'. Supported: {supported}")
+
+    if sub:
+        if not sub.startswith(f"{country}-"):
+            sub = f"{country}-{sub}"
+        if entry["subdivisions"] and sub not in entry["subdivisions"]:
+            supported_subs = ", ".join(entry["subdivisions"].keys())
+            raise ValueError(f"Unsupported subdivision '{sub}' for {country}. Supported: {supported_subs}")
+
+    return country, sub
+
+
+def _make_holiday(
+    date_str: str,
+    name: str,
+    local_name: str,
+    country: str,
+    subdivisions: list[str] | None = None,
+    type_: str = "public",
+    rule: str = "fixed",
+) -> dict[str, Any]:
+    return {
+        "date": date_str,
+        "name": name,
+        "localName": local_name or name,
+        "local_name": local_name or name,
+        "country": country,
+        "subdivision": None,
+        "subdivisions": list(subdivisions) if subdivisions else None,
+        "nationwide": not bool(subdivisions),
+        "type": type_,
+        "rule": rule,
+    }
+
+
+def _apply_next_weekday_substitute(holidays: list[dict[str, Any]], country: str) -> list[dict[str, Any]]:
+    """Substitute Monday/Tuesday bank holiday rules when fixed holiday falls on Saturday or Sunday."""
+    occupied = {h["date"] for h in holidays}
+    additions = []
+    for h in holidays:
+        if not h.get("_shift_next_weekday"):
+            continue
+        del h["_shift_next_weekday"]
+        d = parse_date(h["date"])
+        w = d.weekday()  # 5=Sat, 6=Sun
+        if w in (5, 6):
+            candidate = d + datetime.timedelta(days=(2 if w == 5 else 1))
+            while candidate.isoformat() in occupied or candidate.weekday() in (5, 6):
+                candidate += datetime.timedelta(days=1)
+            occupied.add(candidate.isoformat())
+            additions.append(
+                _make_holiday(
+                    date_str=candidate.isoformat(),
+                    name=f"{h['name']} (Observed)",
+                    local_name=f"{h['localName']} (Observed)",
+                    country=country,
+                    subdivisions=h.get("subdivisions"),
+                    type_=h.get("type", "public"),
+                    rule=f"{h.get('rule', '')} (weekend substitute)",
+                )
+            )
+    for h in holidays:
+        h.pop("_shift_next_weekday", None)
+    return holidays + additions
+
+
+# Cache for generated raw holidays per country+year
+_YEAR_HOLIDAY_CACHE: dict[str, list[dict[str, Any]]] = {}
+
+
+def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
+    """Deterministic statutory holiday rules generator for a country and year."""
+    Y = int(year)
+    if Y < 1900 or Y > 2199:
+        raise ValueError(f"Year must be between 1900 and 2199, got {year}")
+
+    easter = gregorian_easter(Y)
+    ortho_easter = orthodox_easter(Y)
+    h_list: list[dict[str, Any]] = []
+
+    def fixed(m: int, d: int, name: str, local_name: str, subs: list[str] | None = None, rule: str | None = None, shift_sub: bool = False):
+        item = _make_holiday(
+            date_str=f"{Y:04d}-{m:02d}-{d:02d}",
+            name=name,
+            local_name=local_name,
+            country=country,
+            subdivisions=subs,
+            rule=rule or f"fixed:{m:02d}-{d:02d}",
+        )
+        if shift_sub:
+            item["_shift_next_weekday"] = True
+        h_list.append(item)
+
+    def easter_offset(offset: int, name: str, local_name: str, subs: list[str] | None = None, ortho: bool = False):
+        base = ortho_easter if ortho else easter
+        date_val = base + datetime.timedelta(days=offset)
+        prefix = "orthodox_easter" if ortho else "easter"
+        sign = f"+{offset}" if offset >= 0 else f"{offset}"
+        rule_str = prefix if offset == 0 else f"{prefix}{sign}"
+        h_list.append(
+            _make_holiday(
+                date_str=date_val.isoformat(),
+                name=name,
+                local_name=local_name,
+                country=country,
+                subdivisions=subs,
+                rule=rule_str,
+            )
+        )
+
+    def nth_dow(m: int, dow: int | str, n: int, name: str, local_name: str, subs: list[str] | None = None):
+        date_val = nth_weekday(Y, m, dow, n)
+        n_label = "last" if n == -1 else f"{n}th"
+        dow_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        w_int = _resolve_weekday(dow)
+        h_list.append(
+            _make_holiday(
+                date_str=date_val.isoformat(),
+                name=name,
+                local_name=local_name,
+                country=country,
+                subdivisions=subs,
+                rule=f"nth_weekday:{m}:{n_label}_{dow_names[w_int]}",
+            )
+        )
+
+    if country == "DE":
+        # 9 Nationwide Public Holidays
+        fixed(1, 1, "New Year's Day", "Neujahr")
+        easter_offset(-2, "Good Friday", "Karfreitag")
+        easter_offset(1, "Easter Monday", "Ostermontag")
+        fixed(5, 1, "Labour Day", "Tag der Arbeit")
+        easter_offset(39, "Ascension Day", "Christi Himmelfahrt")
+        easter_offset(50, "Whit Monday", "Pfingstmontag")
+        fixed(10, 3, "German Unity Day", "Tag der Deutschen Einheit")
+        fixed(12, 25, "Christmas Day", "1. Weihnachtstag")
+        fixed(12, 26, "Second Day of Christmas", "2. Weihnachtstag")
+
+        # Regional holidays across all 16 Bundesländer
+        fixed(1, 6, "Epiphany", "Heilige Drei Könige", ["DE-BW", "DE-BY", "DE-ST"])
+        frauentag_states = ["DE-BE", "DE-MV"] if Y >= 2023 else (["DE-BE"] if Y >= 2019 else [])
+        if frauentag_states:
+            fixed(3, 8, "International Women's Day", "Internationaler Frauentag", frauentag_states)
+        easter_offset(0, "Easter Sunday", "Ostersonntag", ["DE-BB"])
+        easter_offset(49, "Whit Sunday", "Pfingstsonntag", ["DE-BB"])
+        easter_offset(60, "Corpus Christi", "Fronleichnam", ["DE-BW", "DE-BY", "DE-HE", "DE-NW", "DE-RP", "DE-SL"])
+        fixed(8, 15, "Assumption Day", "Mariä Himmelfahrt", ["DE-BY", "DE-SL"])
+        if Y >= 2019:
+            fixed(9, 20, "World Children's Day", "Weltkindertag", ["DE-TH"])
+        if Y == 2017:
+            fixed(10, 31, "Reformation Day", "Reformationstag", None)
+        else:
+            ref_states = (
+                ["DE-BB", "DE-HB", "DE-HH", "DE-MV", "DE-NI", "DE-SN", "DE-ST", "DE-SH", "DE-TH"]
+                if Y >= 2018
+                else ["DE-BB", "DE-MV", "DE-SN", "DE-ST", "DE-TH"]
+            )
+            fixed(10, 31, "Reformation Day", "Reformationstag", ref_states)
+        fixed(11, 1, "All Saints' Day", "Allerheiligen", ["DE-BW", "DE-BY", "DE-NW", "DE-RP", "DE-SL"])
+        # Buß- und Bettag: Wednesday before Nov 23 (SN)
+        buss_tag = weekday_before(Y, 11, 23, "Wed")
+        h_list.append(
+            _make_holiday(
+                date_str=buss_tag.isoformat(),
+                name="Repentance and Prayer Day",
+                local_name="Buß- und Bettag",
+                country="DE",
+                subdivisions=["DE-SN"],
+                rule="wednesday_before:11-23",
+            )
+        )
+
+    elif country == "AT":
+        # 13 Nationwide Austrian Public Holidays
+        fixed(1, 1, "New Year's Day", "Neujahr")
+        fixed(1, 6, "Epiphany", "Heilige Drei Könige")
+        easter_offset(1, "Easter Monday", "Ostermontag")
+        fixed(5, 1, "National Holiday / Labour Day", "Staatsfeiertag")
+        easter_offset(39, "Ascension Day", "Christi Himmelfahrt")
+        easter_offset(50, "Whit Monday", "Pfingstmontag")
+        easter_offset(60, "Corpus Christi", "Fronleichnam")
+        fixed(8, 15, "Assumption Day", "Mariä Himmelfahrt")
+        fixed(10, 26, "Austrian National Day", "Nationalfeiertag")
+        fixed(11, 1, "All Saints' Day", "Allerheiligen")
+        fixed(12, 8, "Immaculate Conception", "Mariä Empfängnis")
+        fixed(12, 25, "Christmas Day", "Christtag")
+        fixed(12, 26, "St. Stephen's Day", "Stefanitag")
+
+        # Austrian State Holidays (Landesfeiertage across AT-1..AT-9)
+        fixed(3, 19, "St. Joseph's Day", "Josefstag", ["AT-2", "AT-6", "AT-7", "AT-8"])
+        fixed(5, 4, "St. Florian's Day", "Florianitag", ["AT-4"])
+        fixed(9, 24, "St. Rupert's Day", "Rupertitag", ["AT-5"])
+        fixed(10, 10, "Carinthian Plebiscite Day", "Tag der Volksabstimmung", ["AT-2"])
+        fixed(11, 11, "St. Martin's Day", "Martinstag", ["AT-1"])
+        fixed(11, 15, "St. Leopold's Day", "Leopolditag", ["AT-3", "AT-9"])
+
+    elif country == "CH":
+        fixed(1, 1, "New Year's Day", "Neujahr")
+        easter_offset(39, "Ascension Day", "Auffahrt")
+        fixed(8, 1, "Swiss National Day", "Bundesfeiertag")
+        fixed(12, 25, "Christmas Day", "Weihnachtstag")
+
+        fixed(1, 2, "St. Berchtold's Day", "Berchtoldstag", [
+            "CH-ZH", "CH-BE", "CH-LU", "CH-OW", "CH-GL", "CH-ZG", "CH-FR",
+            "CH-SO", "CH-SH", "CH-AG", "CH-TG", "CH-VD", "CH-NE", "CH-JU"
+        ])
+        fixed(1, 6, "Epiphany", "Heilige Drei Könige", ["CH-UR", "CH-SZ", "CH-GR", "CH-TI"])
+        fixed(3, 19, "St. Joseph's Day", "Josefstag", [
+            "CH-LU", "CH-UR", "CH-SZ", "CH-NW", "CH-ZG", "CH-GR", "CH-TI", "CH-VS"
+        ])
+        easter_offset(-2, "Good Friday", "Karfreitag", [
+            "CH-ZH", "CH-BE", "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-GL",
+            "CH-ZG", "CH-FR", "CH-SO", "CH-BS", "CH-BL", "CH-SH", "CH-AR", "CH-AI",
+            "CH-SG", "CH-GR", "CH-AG", "CH-TG", "CH-VD", "CH-NE", "CH-GE", "CH-JU"
+        ])
+        easter_offset(1, "Easter Monday", "Ostermontag", [
+            "CH-ZH", "CH-BE", "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-GL",
+            "CH-ZG", "CH-FR", "CH-BS", "CH-BL", "CH-SH", "CH-AR", "CH-AI", "CH-SG",
+            "CH-GR", "CH-AG", "CH-TG", "CH-TI", "CH-VD", "CH-GE", "CH-JU"
+        ])
+        fixed(5, 1, "Labour Day", "Tag der Arbeit", [
+            "CH-ZH", "CH-BS", "CH-BL", "CH-SH", "CH-AG", "CH-TG", "CH-TI", "CH-NE", "CH-JU"
+        ])
+        easter_offset(50, "Whit Monday", "Pfingstmontag", [
+            "CH-ZH", "CH-BE", "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-GL",
+            "CH-ZG", "CH-FR", "CH-BS", "CH-BL", "CH-SH", "CH-AR", "CH-AI", "CH-SG",
+            "CH-GR", "CH-AG", "CH-TG", "CH-TI", "CH-VD", "CH-GE", "CH-JU"
+        ])
+        easter_offset(60, "Corpus Christi", "Fronleichnam", [
+            "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-ZG", "CH-FR",
+            "CH-SO", "CH-AI", "CH-AG", "CH-TI", "CH-VS", "CH-JU"
+        ])
+        fixed(8, 15, "Assumption Day", "Mariä Himmelfahrt", [
+            "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-ZG", "CH-FR",
+            "CH-SO", "CH-AI", "CH-AG", "CH-TI", "CH-VS", "CH-JU"
+        ])
+        # Jeûne genevois: Thursday after 1st Sunday of September (CH-GE)
+        first_sun_sep = nth_weekday(Y, 9, "Sun", 1)
+        h_list.append(
+            _make_holiday(
+                date_str=(first_sun_sep + datetime.timedelta(days=4)).isoformat(),
+                name="Genevan Fast",
+                local_name="Jeûne genevois",
+                country="CH",
+                subdivisions=["CH-GE"],
+                rule="first_sunday_sep+4",
+            )
+        )
+        # Lundi du Jeûne fédéral: Monday after 3rd Sunday of September (CH-VD)
+        third_sun_sep = nth_weekday(Y, 9, "Sun", 3)
+        h_list.append(
+            _make_holiday(
+                date_str=(third_sun_sep + datetime.timedelta(days=1)).isoformat(),
+                name="Monday of the Federal Fast",
+                local_name="Lundi du Jeûne fédéral",
+                country="CH",
+                subdivisions=["CH-VD"],
+                rule="third_sunday_sep+1",
+            )
+        )
+        fixed(11, 1, "All Saints' Day", "Allerheiligen", [
+            "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-GL", "CH-ZG",
+            "CH-FR", "CH-SO", "CH-AI", "CH-SG", "CH-AG", "CH-TI", "CH-VS", "CH-JU"
+        ])
+        fixed(12, 8, "Immaculate Conception", "Mariä Empfängnis", [
+            "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-ZG", "CH-FR",
+            "CH-AI", "CH-AG", "CH-TI", "CH-VS"
+        ])
+        fixed(12, 26, "St. Stephen's Day", "Stephanstag", [
+            "CH-ZH", "CH-BE", "CH-LU", "CH-UR", "CH-SZ", "CH-OW", "CH-NW", "CH-GL",
+            "CH-ZG", "CH-FR", "CH-SO", "CH-BS", "CH-BL", "CH-SH", "CH-AR", "CH-AI",
+            "CH-SG", "CH-GR", "CH-AG", "CH-TG", "CH-TI", "CH-NE"
+        ])
+        fixed(12, 31, "Restoration of the Republic", "Restauration de la République", ["CH-GE"])
+
+    elif country == "FR":
+        fixed(1, 1, "New Year's Day", "Jour de l'An")
+        easter_offset(-2, "Good Friday", "Vendredi Saint", ["FR-57", "FR-67", "FR-68"])
+        easter_offset(1, "Easter Monday", "Lundi de Pâques")
+        fixed(5, 1, "Labour Day", "Fête du Travail")
+        fixed(5, 8, "Victory in Europe Day", "Victoire 1945")
+        easter_offset(39, "Ascension Day", "Ascension")
+        easter_offset(50, "Whit Monday", "Lundi de Pentecôte")
+        fixed(7, 14, "Bastille Day", "Fête Nationale")
+        fixed(8, 15, "Assumption Day", "Assomption")
+        fixed(11, 1, "All Saints' Day", "Toussaint")
+        fixed(11, 11, "Armistice Day", "Armistice 1918")
+        fixed(12, 25, "Christmas Day", "Noël")
+        fixed(12, 26, "St. Stephen's Day", "Saint-Étienne", ["FR-57", "FR-67", "FR-68"])
+
+    elif country == "IT":
+        fixed(1, 1, "New Year's Day", "Capodanno")
+        fixed(1, 6, "Epiphany", "Epifania")
+        easter_offset(1, "Easter Monday", "Lunedì dell'Angelo")
+        fixed(4, 25, "Liberation Day", "Festa della Liberazione")
+        fixed(5, 1, "Labour Day", "Festa dei Lavoratori")
+        easter_offset(50, "Whit Monday", "Lunedì di Pentecoste", ["IT-BZ"])
+        fixed(6, 2, "Republic Day", "Festa della Repubblica")
+        fixed(6, 24, "St. John the Baptist", "San Giovanni Battista", ["IT-TO"])
+        fixed(6, 29, "Sts. Peter and Paul", "Santi Pietro e Paolo", ["IT-RM"])
+        fixed(8, 15, "Assumption Day", "Ferragosto")
+        fixed(9, 19, "St. Januarius", "San Gennaro", ["IT-NA"])
+        fixed(11, 1, "All Saints' Day", "Tutti i Santi")
+        fixed(12, 7, "St. Ambrose", "Sant'Ambrogio", ["IT-MI"])
+        fixed(12, 8, "Immaculate Conception", "Immacolata Concezione")
+        fixed(12, 25, "Christmas Day", "Natale")
+        fixed(12, 26, "St. Stephen's Day", "Santo Stefano")
+
+    elif country == "ES":
+        fixed(1, 1, "New Year's Day", "Año Nuevo")
+        fixed(1, 6, "Epiphany", "Epifanía del Señor")
+        fixed(2, 28, "Andalusia Day", "Día de Andalucía", ["ES-AN"])
+        fixed(3, 19, "St. Joseph's Day", "San José", ["ES-VC"])
+        easter_offset(-3, "Maundy Thursday", "Jueves Santo", ["ES-MD", "ES-AN", "ES-PV", "ES-GA"])
+        easter_offset(-2, "Good Friday", "Viernes Santo")
+        easter_offset(1, "Easter Monday", "Lunes de Pascua", ["ES-CT", "ES-PV", "ES-VC"])
+        fixed(5, 1, "Labour Day", "Fiesta del Trabajo")
+        fixed(5, 2, "Community of Madrid Day", "Fiesta de la Comunidad de Madrid", ["ES-MD"])
+        fixed(6, 24, "St. John's Day", "Sant Joan", ["ES-CT", "ES-VC", "ES-GA"])
+        fixed(7, 25, "St. James / National Day of Galicia", "Santiago Apóstol", ["ES-GA", "ES-MD", "ES-PV"])
+        fixed(8, 15, "Assumption Day", "Asunción de la Virgen")
+        fixed(9, 11, "National Day of Catalonia", "Diada Nacional de Catalunya", ["ES-CT"])
+        fixed(10, 9, "Day of the Valencian Community", "Dia de la Comunitat Valenciana", ["ES-VC"])
+        fixed(10, 12, "National Day of Spain", "Fiesta Nacional de España")
+        fixed(11, 1, "All Saints' Day", "Todos los Santos")
+        fixed(12, 6, "Spanish Constitution Day", "Día de la Constitución Española")
+        fixed(12, 8, "Immaculate Conception", "Inmaculada Concepción")
+        fixed(12, 25, "Christmas Day", "Natividad del Señor")
+        fixed(12, 26, "St. Stephen's Day", "Sant Esteve", ["ES-CT"])
+
+    elif country == "NL":
+        fixed(1, 1, "New Year's Day", "Nieuwjaarsdag")
+        easter_offset(-2, "Good Friday", "Goede Vrijdag")
+        easter_offset(0, "Easter Sunday", "Eerste Paasdag")
+        easter_offset(1, "Easter Monday", "Tweede Paasdag")
+        apr27_w = datetime.date(Y, 4, 27).weekday()  # 6=Sun
+        kings_d = 26 if apr27_w == 6 else 27
+        fixed(4, kings_d, "King's Day", "Koningsdag", rule="fixed:04-27 (Sun->04-26)")
+        fixed(5, 5, "Liberation Day", "Bevrijdingsdag")
+        easter_offset(39, "Ascension Day", "Hemelvaartsdag")
+        easter_offset(49, "Whit Sunday", "Eerste Pinksterdag")
+        easter_offset(50, "Whit Monday", "Tweede Pinksterdag")
+        fixed(12, 25, "Christmas Day", "Eerste Kerstdag")
+        fixed(12, 26, "Second Day of Christmas", "Tweede Kerstdag")
+
+    elif country == "BE":
+        fixed(1, 1, "New Year's Day", "Nieuwjaar / Nouvel An")
+        easter_offset(1, "Easter Monday", "Paasmaandag / Lundi de Pâques")
+        fixed(5, 1, "Labour Day", "Dag van de Arbeid / Fête du Travail")
+        easter_offset(39, "Ascension Day", "O.L.H. Hemelvaart / Ascension")
+        easter_offset(50, "Whit Monday", "Pinkstermaandag / Lundi de Pentecôte")
+        fixed(7, 11, "Day of the Flemish Community", "Feestdag van de Vlaamse Gemeenschap", ["BE-VLG"])
+        fixed(7, 21, "Belgian National Day", "Nationale feestdag / Fête nationale")
+        fixed(8, 15, "Assumption Day", "O.L.V. Hemelvaart / Assomption")
+        fixed(9, 27, "French Community Holiday", "Fête de la Communauté française", ["BE-WAL"])
+        fixed(11, 1, "All Saints' Day", "Allerheiligen / Toussaint")
+        fixed(11, 11, "Armistice Day", "Wapenstilstand / Armistice")
+        fixed(12, 25, "Christmas Day", "Kerstmis / Noël")
+
+    elif country == "PL":
+        fixed(1, 1, "New Year's Day", "Nowy Rok")
+        fixed(1, 6, "Epiphany", "Święto Trzech Króli")
+        easter_offset(0, "Easter Sunday", "Pierwszy dzień Wielkiej Nocy")
+        easter_offset(1, "Easter Monday", "Drugi dzień Wielkiej Nocy")
+        fixed(5, 1, "Labour Day", "Święto Państwowe")
+        fixed(5, 3, "Constitution Day", "Święto Narodowe Trzeciego Maja")
+        easter_offset(49, "Pentecost Sunday", "Pierwszy dzień Zielonych Świątek")
+        easter_offset(60, "Corpus Christi", "Dzień Bożego Ciała")
+        fixed(8, 15, "Assumption of the Blessed Virgin Mary", "Wniebowzięcie Najświętszej Maryi Panny")
+        fixed(11, 1, "All Saints' Day", "Wszystkich Świętych")
+        fixed(11, 11, "National Independence Day", "Narodowe Święto Niepodległości")
+        if Y >= 2025:
+            fixed(12, 24, "Christmas Eve", "Wigilia Bożego Narodzenia")
+        fixed(12, 25, "Christmas Day", "Pierwszy dzień Bożego Narodzenia")
+        fixed(12, 26, "Second Day of Christmas", "Drugi dzień Bożego Narodzenia")
+
+    elif country == "SE":
+        fixed(1, 1, "New Year's Day", "Nyårsdagen")
+        fixed(1, 6, "Epiphany", "Trettondedag jul")
+        easter_offset(-2, "Good Friday", "Långfredagen")
+        easter_offset(0, "Easter Sunday", "Påskdagen")
+        easter_offset(1, "Easter Monday", "Annandag påsk")
+        fixed(5, 1, "May Day", "Första maj")
+        easter_offset(39, "Ascension Day", "Kristi himmelsfärdsdag")
+        easter_offset(49, "Pentecost Sunday", "Pingstdagen")
+        fixed(6, 6, "National Day of Sweden", "Sveriges nationaldag")
+        # Midsummer Eve & Midsummer Day (Friday & Saturday in Jun 19..26)
+        midsummer_day = weekday_on_or_after(Y, 6, 20, "Sat")
+        h_list.append(
+            _make_holiday(
+                date_str=(midsummer_day - datetime.timedelta(days=1)).isoformat(),
+                name="Midsummer Eve",
+                local_name="Midsommarafton",
+                country="SE",
+                rule="friday_between:06-19..06-25",
+            )
+        )
+        h_list.append(
+            _make_holiday(
+                date_str=midsummer_day.isoformat(),
+                name="Midsummer Day",
+                local_name="Midsommardagen",
+                country="SE",
+                rule="saturday_between:06-20..06-26",
+            )
+        )
+        # All Saints' Day: Saturday between Oct 31 and Nov 6
+        all_saints = weekday_on_or_after(Y, 10, 31, "Sat")
+        h_list.append(
+            _make_holiday(
+                date_str=all_saints.isoformat(),
+                name="All Saints' Day",
+                local_name="Alla helgons dag",
+                country="SE",
+                rule="saturday_between:10-31..11-06",
+            )
+        )
+        fixed(12, 24, "Christmas Eve", "Julafton")
+        fixed(12, 25, "Christmas Day", "Juldagen")
+        fixed(12, 26, "Second Day of Christmas", "Annandag jul")
+        fixed(12, 31, "New Year's Eve", "Nyårsafton")
+
+    elif country == "NO":
+        fixed(1, 1, "New Year's Day", "Første nyttårsdag")
+        easter_offset(-3, "Maundy Thursday", "Skjærtorsdag")
+        easter_offset(-2, "Good Friday", "Langfredag")
+        easter_offset(0, "Easter Sunday", "Første påskedag")
+        easter_offset(1, "Easter Monday", "Andre påskedag")
+        fixed(5, 1, "Labour Day", "Arbeidernes dag")
+        fixed(5, 17, "Constitution Day", "Grunnlovsdagen")
+        easter_offset(39, "Ascension Day", "Kristi himmelfartsdag")
+        easter_offset(49, "Whit Sunday", "Første pinsedag")
+        easter_offset(50, "Whit Monday", "Andre pinsedag")
+        fixed(12, 25, "Christmas Day", "Første juledag")
+        fixed(12, 26, "St. Stephen's Day", "Andre juledag")
+
+    elif country == "FI":
+        fixed(1, 1, "New Year's Day", "Uudenvuodenpäivä")
+        fixed(1, 6, "Epiphany", "Loppiainen")
+        easter_offset(-2, "Good Friday", "Pitkäperjantai")
+        easter_offset(0, "Easter Sunday", "Pääsiäispäivä")
+        easter_offset(1, "Easter Monday", "Toinen pääsiäispäivä")
+        fixed(5, 1, "May Day", "Vappu")
+        easter_offset(39, "Ascension Day", "Helatorstai")
+        easter_offset(49, "Pentecost", "Helluntaipäivä")
+        fi_midsummer = weekday_on_or_after(Y, 6, 20, "Sat")
+        h_list.append(
+            _make_holiday(
+                date_str=(fi_midsummer - datetime.timedelta(days=1)).isoformat(),
+                name="Midsummer Eve",
+                local_name="Juhannusaatto",
+                country="FI",
+                rule="friday_between:06-19..06-25",
+            )
+        )
+        h_list.append(
+            _make_holiday(
+                date_str=fi_midsummer.isoformat(),
+                name="Midsummer Day",
+                local_name="Juhannuspäivä",
+                country="FI",
+                rule="saturday_between:06-20..06-26",
+            )
+        )
+        h_list.append(
+            _make_holiday(
+                date_str=weekday_on_or_after(Y, 10, 31, "Sat").isoformat(),
+                name="All Saints' Day",
+                local_name="Pyhäinpäivä",
+                country="FI",
+                rule="saturday_between:10-31..11-06",
+            )
+        )
+        fixed(12, 6, "Independence Day", "Itsenäisyyspäivä")
+        fixed(12, 24, "Christmas Eve", "Jouluaatto")
+        fixed(12, 25, "Christmas Day", "Joulupäivä")
+        fixed(12, 26, "St. Stephen's Day", "Tapaninpäivä")
+
+    elif country == "DK":
+        fixed(1, 1, "New Year's Day", "Nytårsdag")
+        easter_offset(-3, "Maundy Thursday", "Skærtorsdag")
+        easter_offset(-2, "Good Friday", "Langfredag")
+        easter_offset(0, "Easter Sunday", "Påskedag")
+        easter_offset(1, "Easter Monday", "2. påskedag")
+        if Y <= 2023:
+            easter_offset(26, "General Prayer Day", "Store bededag")
+        easter_offset(39, "Ascension Day", "Kristi himmelfartsdag")
+        easter_offset(49, "Whit Sunday", "Pinsedag")
+        easter_offset(50, "Whit Monday", "2. pinsedag")
+        fixed(6, 5, "Constitution Day", "Grundlovsdag")
+        fixed(12, 25, "Christmas Day", "Juledag")
+        fixed(12, 26, "Second Day of Christmas", "2. juledag")
+
+    elif country == "GB":
+        fixed(1, 1, "New Year's Day", "New Year's Day", shift_sub=True)
+        fixed(1, 2, "2nd January", "2nd January", ["GB-SCT"], shift_sub=True)
+        fixed(3, 17, "St. Patrick's Day", "St. Patrick's Day", ["GB-NIR"], shift_sub=True)
+        easter_offset(-2, "Good Friday", "Good Friday")
+        easter_offset(1, "Easter Monday", "Easter Monday", ["GB-ENG", "GB-WLS", "GB-NIR"])
+        nth_dow(5, "Mon", 1, "Early May Bank Holiday", "Early May Bank Holiday")
+        nth_dow(5, "Mon", -1, "Spring Bank Holiday", "Spring Bank Holiday")
+        fixed(7, 12, "Battle of the Boyne (Orangemen’s Day)", "Battle of the Boyne", ["GB-NIR"], shift_sub=True)
+        nth_dow(8, "Mon", 1, "Summer Bank Holiday (Scotland)", "Summer Bank Holiday", ["GB-SCT"])
+        nth_dow(8, "Mon", -1, "Summer Bank Holiday", "Summer Bank Holiday", ["GB-ENG", "GB-WLS", "GB-NIR"])
+        fixed(11, 30, "St. Andrew's Day", "St. Andrew's Day", ["GB-SCT"], shift_sub=True)
+        fixed(12, 25, "Christmas Day", "Christmas Day", shift_sub=True)
+        fixed(12, 26, "Boxing Day", "Boxing Day", shift_sub=True)
+        return _apply_next_weekday_substitute(h_list, "GB")
+
+    elif country == "IE":
+        fixed(1, 1, "New Year's Day", "Lá Caille", shift_sub=True)
+        if Y >= 2023:
+            feb1_w = datetime.date(Y, 2, 1).weekday()  # 4=Fri
+            if feb1_w == 4:
+                fixed(2, 1, "St. Brigid's Day", "Lá Fhéile Bríde")
+            else:
+                nth_dow(2, "Mon", 1, "St. Brigid's Day", "Lá Fhéile Bríde")
+        fixed(3, 17, "St. Patrick's Day", "Lá Fhéile Pádraig", shift_sub=True)
+        easter_offset(1, "Easter Monday", "Luan Cásca")
+        nth_dow(5, "Mon", 1, "May Bank Holiday", "Lá Bealtaine")
+        nth_dow(6, "Mon", 1, "June Bank Holiday", "Lá Saoire i mí an Mheithimh")
+        nth_dow(8, "Mon", 1, "August Bank Holiday", "Lá Saoire i mí Lúnasa")
+        nth_dow(10, "Mon", -1, "October Bank Holiday", "Lá Saoire i mí Dheireadh Fómhair")
+        fixed(12, 25, "Christmas Day", "Lá Nollag", shift_sub=True)
+        fixed(12, 26, "St. Stephen's Day", "Lá Fhéile Stiofáin", shift_sub=True)
+        return _apply_next_weekday_substitute(h_list, "IE")
+
+    elif country == "US":
+        def add_us_federal(m: int, d: int, name: str, subs: list[str] | None = None):
+            iso = f"{Y:04d}-{m:02d}-{d:02d}"
+            fixed(m, d, name, name, subs)
+            dt = datetime.date(Y, m, d)
+            w = dt.weekday()
+            if w == 5:  # Saturday -> Friday observance
+                h_list.append(
+                    _make_holiday(
+                        date_str=(dt - datetime.timedelta(days=1)).isoformat(),
+                        name=f"{name} (Observed)",
+                        local_name=f"{name} (Observed)",
+                        country="US",
+                        subdivisions=subs,
+                        rule=f"observed_fri:{m:02d}-{d:02d}",
+                    )
+                )
+            elif w == 6:  # Sunday -> Monday observance
+                h_list.append(
+                    _make_holiday(
+                        date_str=(dt + datetime.timedelta(days=1)).isoformat(),
+                        name=f"{name} (Observed)",
+                        local_name=f"{name} (Observed)",
+                        country="US",
+                        subdivisions=subs,
+                        rule=f"observed_mon:{m:02d}-{d:02d}",
+                    )
+                )
+
+        add_us_federal(1, 1, "New Year's Day")
+        nth_dow(1, "Mon", 3, "Martin Luther King Jr. Day", "Martin Luther King Jr. Day")
+        nth_dow(2, "Mon", 3, "Washington's Birthday (Presidents' Day)", "Presidents' Day")
+        fixed(3, 31, "Cesar Chavez Day", "Cesar Chavez Day", ["US-CA"])
+        nth_dow(4, "Mon", 3, "Patriots' Day", "Patriots' Day", ["US-MA"])
+        fixed(4, 16, "Emancipation Day", "Emancipation Day", ["US-DC"])
+        nth_dow(5, "Mon", -1, "Memorial Day", "Memorial Day")
+        if Y >= 2021:
+            add_us_federal(6, 19, "Juneteenth National Independence Day")
+        add_us_federal(7, 4, "Independence Day")
+        nth_dow(9, "Mon", 1, "Labor Day", "Labor Day")
+        nth_dow(10, "Mon", 2, "Columbus Day / Indigenous Peoples’ Day", "Columbus Day")
+        add_us_federal(11, 11, "Veterans Day")
+        thanksgiving = nth_weekday(Y, 11, "Thu", 4)
+        h_list.append(
+            _make_holiday(
+                date_str=thanksgiving.isoformat(),
+                name="Thanksgiving Day",
+                local_name="Thanksgiving Day",
+                country="US",
+                rule="nth_weekday:11:4th_Thu",
+            )
+        )
+        h_list.append(
+            _make_holiday(
+                date_str=(thanksgiving + datetime.timedelta(days=1)).isoformat(),
+                name="Day after Thanksgiving",
+                local_name="Day after Thanksgiving",
+                country="US",
+                subdivisions=["US-CA", "US-TX", "US-FL", "US-IL"],
+                rule="nth_weekday:11:4th_Thu+1",
+            )
+        )
+        add_us_federal(12, 25, "Christmas Day")
+
+    elif country == "CA":
+        fixed(1, 1, "New Year's Day", "New Year's Day / Jour de l'An", shift_sub=True)
+        nth_dow(2, "Mon", 3, "Family Day", "Family Day", ["CA-ON", "CA-BC", "CA-AB", "CA-NS"])
+        easter_offset(-2, "Good Friday", "Good Friday / Vendredi saint")
+        easter_offset(1, "Easter Monday", "Easter Monday / Lundi de Pâques", ["CA-QC"])
+        victoria_day = weekday_before(Y, 5, 25, "Mon")
+        h_list.append(
+            _make_holiday(
+                date_str=victoria_day.isoformat(),
+                name="Victoria Day",
+                local_name="Victoria Day / Journée nationale des patriotes",
+                country="CA",
+                rule="monday_before:05-25",
+            )
+        )
+        fixed(6, 24, "Saint-Jean-Baptiste Day", "Fête nationale du Québec", ["CA-QC"], shift_sub=True)
+        fixed(7, 1, "Canada Day", "Canada Day / Fête du Canada", shift_sub=True)
+        nth_dow(8, "Mon", 1, "Civic Holiday", "Civic Holiday", ["CA-ON", "CA-BC", "CA-AB", "CA-NS"])
+        nth_dow(9, "Mon", 1, "Labour Day", "Labour Day / Fête du Travail")
+        if Y >= 2021:
+            fixed(9, 30, "National Day for Truth and Reconciliation", "Journée nationale de la vérité et de la réconciliation", shift_sub=True)
+        nth_dow(10, "Mon", 2, "Thanksgiving Day", "Thanksgiving / Action de grâce")
+        fixed(11, 11, "Remembrance Day", "Remembrance Day / Jour du Souvenir", ["CA-BC", "CA-AB", "CA-NS"], shift_sub=True)
+        fixed(12, 25, "Christmas Day", "Christmas Day / Noël", shift_sub=True)
+        fixed(12, 26, "Boxing Day", "Boxing Day / Lendemain de Noël", ["CA-ON"], shift_sub=True)
+        return _apply_next_weekday_substitute(h_list, "CA")
+
+    elif country == "AU":
+        fixed(1, 1, "New Year's Day", "New Year's Day", shift_sub=True)
+        fixed(1, 26, "Australia Day", "Australia Day", shift_sub=True)
+        nth_dow(3, "Mon", 1, "Labour Day (WA)", "Labour Day", ["AU-WA"])
+        nth_dow(3, "Mon", 2, "Labour Day / Canberra Day", "Labour Day", ["AU-VIC", "AU-TAS", "AU-ACT", "AU-SA"])
+        easter_offset(-2, "Good Friday", "Good Friday")
+        easter_offset(-1, "Easter Saturday", "Easter Saturday", ["AU-NSW", "AU-VIC", "AU-QLD", "AU-SA", "AU-ACT", "AU-NT"])
+        easter_offset(0, "Easter Sunday", "Easter Sunday", ["AU-NSW", "AU-VIC", "AU-QLD", "AU-ACT"])
+        easter_offset(1, "Easter Monday", "Easter Monday")
+        fixed(4, 25, "Anzac Day", "Anzac Day")
+        nth_dow(5, "Mon", 1, "Labour Day (QLD/NT)", "Labour Day / May Day", ["AU-QLD", "AU-NT"])
+        nth_dow(6, "Mon", 2, "King's Birthday", "King's Birthday", ["AU-NSW", "AU-VIC", "AU-SA", "AU-TAS", "AU-ACT", "AU-NT"])
+        nth_dow(10, "Mon", 1, "Labour Day (NSW/ACT/SA)", "Labour Day", ["AU-NSW", "AU-ACT", "AU-SA", "AU-QLD"])
+        nth_dow(11, "Tue", 1, "Melbourne Cup Day", "Melbourne Cup Day", ["AU-VIC"])
+        fixed(12, 25, "Christmas Day", "Christmas Day", shift_sub=True)
+        fixed(12, 26, "Boxing Day / Proclamation Day", "Boxing Day", shift_sub=True)
+        return _apply_next_weekday_substitute(h_list, "AU")
+
+    elif country == "NZ":
+        fixed(1, 1, "New Year's Day", "New Year's Day", shift_sub=True)
+        fixed(1, 2, "Day after New Year's Day", "Day after New Year's Day", shift_sub=True)
+        fixed(2, 6, "Waitangi Day", "Waitangi Day", shift_sub=True)
+        easter_offset(-2, "Good Friday", "Good Friday")
+        easter_offset(1, "Easter Monday", "Easter Monday")
+        fixed(4, 25, "Anzac Day", "Anzac Day", shift_sub=True)
+        nth_dow(6, "Mon", 1, "King's Birthday", "King's Birthday")
+        nth_dow(10, "Mon", 4, "Labour Day", "Labour Day")
+        fixed(12, 25, "Christmas Day", "Christmas Day", shift_sub=True)
+        fixed(12, 26, "Boxing Day", "Boxing Day", shift_sub=True)
+        return _apply_next_weekday_substitute(h_list, "NZ")
+
+    elif country == "JP":
+        fixed(1, 1, "New Year's Day", "元日 (Ganjitsu)")
+        nth_dow(1, "Mon", 2, "Coming of Age Day", "成人の日 (Seijin no Hi)")
+        fixed(2, 11, "National Foundation Day", "建国記念の日 (Kenkoku Kinen no Hi)")
+        if Y >= 2020:
+            fixed(2, 23, "The Emperor's Birthday", "天皇誕生日 (Tennō Tanjōbi)")
+        elif Y <= 2018:
+            fixed(12, 23, "The Emperor's Birthday", "天皇誕生日 (Tennō Tanjōbi)")
+        vernal = japanese_vernal_equinox(Y)
+        h_list.append(
+            _make_holiday(
+                date_str=vernal.isoformat(),
+                name="Vernal Equinox Day",
+                local_name="春分の日 (Shunbun no Hi)",
+                country="JP",
+                rule="astronomical:vernal_equinox",
+            )
+        )
+        fixed(4, 29, "Shōwa Day", "昭和の日 (Shōwa no Hi)")
+        fixed(5, 3, "Constitution Memorial Day", "憲法記念日 (Kenpō Kinenbi)")
+        fixed(5, 4, "Greenery Day", "みどりの日 (Midori no Hi)")
+        fixed(5, 5, "Children's Day", "こどもの日 (Kodomo no Hi)")
+        nth_dow(7, "Mon", 3, "Marine Day", "海の日 (Umi no Hi)")
+        if Y >= 2016:
+            fixed(8, 11, "Mountain Day", "山の日 (Yama no Hi)")
+        keiro = nth_weekday(Y, 9, "Mon", 3)
+        nth_dow(9, "Mon", 3, "Respect for the Aged Day", "敬老の日 (Keirō no Hi)")
+        autumnal = japanese_autumnal_equinox(Y)
+        # Kokumin no Kyūjitsu (Citizens' Holiday): if 1 day separates Keiro and Autumnal
+        if (keiro + datetime.timedelta(days=2)) == autumnal:
+            bridge = keiro + datetime.timedelta(days=1)
+            h_list.append(
+                _make_holiday(
+                    date_str=bridge.isoformat(),
+                    name="Citizens' Holiday",
+                    local_name="国民の休日 (Kokumin no Kyūjitsu)",
+                    country="JP",
+                    rule="citizens_holiday_bridge",
+                )
+            )
+        h_list.append(
+            _make_holiday(
+                date_str=autumnal.isoformat(),
+                name="Autumnal Equinox Day",
+                local_name="秋分の日 (Shūbun no Hi)",
+                country="JP",
+                rule="astronomical:autumnal_equinox",
+            )
+        )
+        nth_dow(10, "Mon", 2, "Sports Day", "スポーツの日 (Supōtsu no Hi)")
+        fixed(11, 3, "Culture Day", "文化の日 (Bunka no Hi)")
+        fixed(11, 23, "Labor Thanksgiving Day", "勤労感謝の日 (Kinrō Kansha no Hi)")
+
+        # Furikae Kyūjitsu: substitute holiday when a Japanese national holiday falls on Sunday
+        occupied = {h["date"] for h in h_list}
+        substitutes = []
+        for h in list(h_list):
+            if parse_date(h["date"]).weekday() == 6:  # Sunday
+                sub_date = parse_date(h["date"]) + datetime.timedelta(days=1)
+                while sub_date.isoformat() in occupied:
+                    sub_date += datetime.timedelta(days=1)
+                occupied.add(sub_date.isoformat())
+                substitutes.append(
+                    _make_holiday(
+                        date_str=sub_date.isoformat(),
+                        name=f"{h['name']} (Substitute Holiday)",
+                        local_name="振替休日 (Furikae Kyūjitsu)",
+                        country="JP",
+                        rule=f"{h['rule']} (furikae_kyujitsu)",
+                    )
+                )
+        h_list.extend(substitutes)
+
+    elif country == "BR":
+        fixed(1, 1, "New Year's Day", "Confraternização Universal")
+        easter_offset(-48, "Carnival Monday", "Segunda-feira de Carnaval")
+        easter_offset(-47, "Carnival Tuesday", "Terça-feira de Carnaval")
+        easter_offset(-2, "Good Friday", "Sexta-feira da Paixão")
+        fixed(4, 21, "Tiradentes Day", "Tiradentes")
+        fixed(5, 1, "Labour Day", "Dia do Trabalhador")
+        easter_offset(60, "Corpus Christi", "Corpus Christi")
+        fixed(7, 9, "Constitutionalist Revolution Day", "Revolução Constitucionalista", ["BR-SP"])
+        fixed(9, 7, "Independence Day", "Independência do Brasil")
+        fixed(10, 12, "Our Lady of Aparecida", "Nossa Senhora Aparecida")
+        fixed(11, 2, "All Souls' Day", "Finados")
+        fixed(11, 15, "Republic Proclamation Day", "Proclamação da República")
+        if Y >= 2024:
+            fixed(11, 20, "Black Awareness Day", "Dia Nacional de Zumbi e da Consciência Negra")
+        else:
+            fixed(11, 20, "Black Awareness Day", "Dia da Consciência Negra", ["BR-SP", "BR-RJ"])
+        fixed(12, 25, "Christmas Day", "Natal")
+
+    elif country == "MX":
+        fixed(1, 1, "New Year's Day", "Año Nuevo")
+        nth_dow(2, "Mon", 1, "Constitution Day", "Día de la Constitución")
+        nth_dow(3, "Mon", 3, "Benito Juárez's Birthday", "Natalicio de Benito Juárez")
+        easter_offset(-3, "Maundy Thursday", "Jueves Santo")
+        easter_offset(-2, "Good Friday", "Viernes Santo")
+        fixed(5, 1, "Labour Day", "Día del Trabajo")
+        fixed(9, 16, "Independence Day", "Día de la Independencia")
+        if Y >= 2024 and (Y - 2024) % 6 == 0:
+            fixed(10, 1, "Presidential Inauguration Day", "Transmisión del Poder Ejecutivo Federal")
+        nth_dow(11, "Mon", 3, "Revolution Day", "Día de la Revolución")
+        fixed(12, 25, "Christmas Day", "Navidad")
+
+    elif country == "ZA":
+        fixed(1, 1, "New Year's Day", "New Year's Day")
+        fixed(3, 21, "Human Rights Day", "Human Rights Day")
+        easter_offset(-2, "Good Friday", "Good Friday")
+        easter_offset(1, "Family Day", "Family Day")
+        fixed(4, 27, "Freedom Day", "Freedom Day")
+        fixed(5, 1, "Workers' Day", "Workers' Day")
+        fixed(6, 16, "Youth Day", "Youth Day")
+        fixed(8, 9, "National Women's Day", "National Women's Day")
+        fixed(9, 24, "Heritage Day", "Heritage Day")
+        fixed(12, 16, "Day of Reconciliation", "Day of Reconciliation")
+        fixed(12, 25, "Christmas Day", "Christmas Day")
+        fixed(12, 26, "Day of Goodwill", "Day of Goodwill")
+        # Sunday shift to Monday
+        occupied = {h["date"] for h in h_list}
+        za_subs = []
+        for h in list(h_list):
+            if parse_date(h["date"]).weekday() == 6:
+                next_mon = parse_date(h["date"]) + datetime.timedelta(days=1)
+                while next_mon.isoformat() in occupied:
+                    next_mon += datetime.timedelta(days=1)
+                occupied.add(next_mon.isoformat())
+                za_subs.append(
+                    _make_holiday(
+                        date_str=next_mon.isoformat(),
+                        name=f"{h['name']} (Observed)",
+                        local_name=f"{h['localName']} (Observed)",
+                        country="ZA",
+                        rule=f"{h['rule']} (Sun->Mon)",
+                    )
+                )
+        h_list.extend(za_subs)
+
+    elif country == "PT":
+        fixed(1, 1, "New Year's Day", "Ano Novo")
+        easter_offset(-47, "Carnival", "Carnaval")
+        easter_offset(-2, "Good Friday", "Sexta-feira Santa")
+        easter_offset(0, "Easter Sunday", "Domingo de Páscoa")
+        fixed(4, 25, "Freedom Day", "Dia da Liberdade")
+        fixed(5, 1, "Labour Day", "Dia do Trabalhador")
+        fixed(6, 10, "Portugal Day", "Dia de Portugal, de Camões e das Comunidades Portuguesas")
+        fixed(6, 13, "St. Anthony's Day", "Dia de Santo António", ["PT-11"])
+        fixed(6, 24, "St. John's Day", "Dia de São João", ["PT-13"])
+        easter_offset(60, "Corpus Christi", "Corpo de Deus")
+        fixed(8, 15, "Assumption Day", "Assunção de Nossa Senhora")
+        fixed(10, 5, "Republic Day", "Implantação da República")
+        fixed(11, 1, "All Saints' Day", "Dia de Todos os Santos")
+        fixed(12, 1, "Restoration of Independence", "Restauração da Independência")
+        fixed(12, 8, "Immaculate Conception", "Imaculada Conceição")
+        fixed(12, 25, "Christmas Day", "Dia de Natal")
+
+    elif country == "CZ":
+        fixed(1, 1, "New Year's Day / Restoration Day", "Den obnovy samostatného českého státu")
+        easter_offset(-2, "Good Friday", "Velký pátek")
+        easter_offset(1, "Easter Monday", "Velikonoční pondělí")
+        fixed(5, 1, "Labour Day", "Svátek práce")
+        fixed(5, 8, "Victory in Europe Day", "Den vítězství")
+        fixed(7, 5, "Sts. Cyril and Methodius Day", "Den slovanských věrozvěstů Cyrila a Metoděje")
+        fixed(7, 6, "Jan Hus Day", "Den upálení mistra Jana Husa")
+        fixed(9, 28, "Czech Statehood Day", "Den české státnosti")
+        fixed(10, 28, "Independent Czechoslovak State Day", "Den vzniku samostatného československého státu")
+        fixed(11, 17, "Struggle for Freedom and Democracy Day", "Den boje za svobodu a demokracii")
+        fixed(12, 24, "Christmas Eve", "Štědrý den")
+        fixed(12, 25, "Christmas Day", "1. svátek vánoční")
+        fixed(12, 26, "St. Stephen's Day", "2. svátek vánoční")
+
+    elif country == "HU":
+        fixed(1, 1, "New Year's Day", "Újév")
+        fixed(3, 15, "1848 Revolution Memorial Day", "Nemzeti ünnep")
+        easter_offset(-2, "Good Friday", "Nagypéntek")
+        easter_offset(0, "Easter Sunday", "Húsvétvasárnap")
+        easter_offset(1, "Easter Monday", "Húsvéthétfő")
+        fixed(5, 1, "Labour Day", "A munka ünnepe")
+        easter_offset(49, "Pentecost Sunday", "Pünkösdvasárnap")
+        easter_offset(50, "Pentecost Monday", "Pünkösdhétfő")
+        fixed(8, 20, "St. Stephen's Day", "Az államalapítás ünnepe")
+        fixed(10, 23, "1956 Revolution Memorial Day", "Nemzeti ünnep")
+        fixed(11, 1, "All Saints' Day", "Mindenszentek")
+        fixed(12, 25, "Christmas Day", "Karácsony")
+        fixed(12, 26, "Second Day of Christmas", "Karácsony másnapja")
+
+    elif country == "RO":
+        fixed(1, 1, "New Year's Day", "Anul Nou")
+        fixed(1, 2, "Day after New Year's Day", "A doua zi după Anul Nou")
+        fixed(1, 6, "Epiphany", "Boboteaza")
+        fixed(1, 7, "Synaxis of St. John the Baptist", "Sfântul Ioan Botezătorul")
+        fixed(1, 24, "Day of the Unification of the Romanian Principalities", "Ziua Unirii Principatelor Române")
+        easter_offset(-2, "Orthodox Good Friday", "Vinerea Mare", ortho=True)
+        easter_offset(0, "Orthodox Easter Sunday", "Paștele Ortodox", ortho=True)
+        easter_offset(1, "Orthodox Easter Monday", "A doua zi de Paște", ortho=True)
+        fixed(5, 1, "Labour Day", "Ziua Muncii")
+        fixed(6, 1, "Children's Day", "Ziua Copilului")
+        easter_offset(49, "Orthodox Pentecost", "Rusaliile", ortho=True)
+        easter_offset(50, "Orthodox Pentecost Monday", "A doua zi de Rusalii", ortho=True)
+        fixed(8, 15, "Dormition of the Mother of God", "Adormirea Maicii Domnului")
+        fixed(11, 30, "St. Andrew's Day", "Sfântul Apostol Andrei")
+        fixed(12, 1, "Great Union Day", "Ziua Națională a României")
+        fixed(12, 25, "Christmas Day", "Crăciunul")
+        fixed(12, 26, "Second Day of Christmas", "A doua zi de Crăciun")
+
+    elif country == "GR":
+        fixed(1, 1, "New Year's Day", "Πρωτοχρονιά")
+        fixed(1, 6, "Epiphany", "Θεοφάνεια")
+        easter_offset(-48, "Clean Monday", "Καθαρά Δευτέρα", ortho=True)
+        fixed(3, 25, "Greek Independence Day", "Ευαγγελισμός της Θεοτόκου / 25η Μαρτίου")
+        easter_offset(-2, "Orthodox Good Friday", "Μεγάλη Παρασκευή", ortho=True)
+        easter_offset(0, "Orthodox Easter Sunday", "Κυριακή του Πάσχα", ortho=True)
+        easter_offset(1, "Orthodox Easter Monday", "Δευτέρα του Πάσχα", ortho=True)
+        fixed(5, 1, "Labour Day", "Εργατική Πρωτομαγιά")
+        easter_offset(50, "Orthodox Whit Monday", "Αγίου Πνεύματος", ortho=True)
+        fixed(8, 15, "Dormition of the Mother of God", "Κοίμηση της Θεοτόκου")
+        fixed(10, 28, "Ohi Day", "Επέτειος του Όχι")
+        fixed(12, 25, "Christmas Day", "Χριστούγεννα")
+        fixed(12, 26, "Glorifying Mother of God", "Σύναξη Υπεραγίας Θεοτόκου")
+
+    elif country == "BG":
+        fixed(1, 1, "New Year's Day", "Нова година")
+        fixed(3, 3, "Liberation Day", "Ден на Освобождението на България")
+        easter_offset(-2, "Orthodox Good Friday", "Велики петък", ortho=True)
+        easter_offset(-1, "Orthodox Holy Saturday", "Велика събота", ortho=True)
+        easter_offset(0, "Orthodox Easter Sunday", "Великден", ortho=True)
+        easter_offset(1, "Orthodox Easter Monday", "Велики понеделник", ortho=True)
+        fixed(5, 1, "Labour Day", "Ден на труда")
+        fixed(5, 6, "St. George's Day", "Гергьовден")
+        fixed(5, 24, "Bulgarian Education and Culture and Slavonic Literature Day", "Ден на българската просвета и култура")
+        fixed(9, 6, "Unification Day", "Ден на Съединението")
+        fixed(9, 22, "Independence Day", "Ден на Независимостта на България")
+        fixed(12, 24, "Christmas Eve", "Бъдни вечер")
+        fixed(12, 25, "Christmas Day", "Рождество Христово")
+        fixed(12, 26, "Second Day of Christmas", "Втори ден на Коледа")
+
+    elif country == "SG":
+        fixed(1, 1, "New Year's Day", "New Year's Day")
+        easter_offset(-2, "Good Friday", "Good Friday")
+        fixed(5, 1, "Labour Day", "Labour Day")
+        fixed(8, 9, "National Day", "National Day")
+        fixed(12, 25, "Christmas Day", "Christmas Day")
+
+    elif country == "KR":
+        fixed(1, 1, "New Year's Day", "신정")
+        fixed(3, 1, "Independence Movement Day", "삼일절")
+        fixed(5, 5, "Children's Day", "어린이날")
+        fixed(6, 6, "Memorial Day", "현충일")
+        fixed(8, 15, "Liberation Day", "광복절")
+        fixed(10, 3, "National Foundation Day", "개천절")
+        fixed(10, 9, "Hangul Day", "한글날")
+        fixed(12, 25, "Christmas Day", "기독탄신일")
+
+    elif country == "IN":
+        fixed(1, 26, "Republic Day", "गणतंत्र दिवस")
+        easter_offset(-2, "Good Friday", "Good Friday")
+        fixed(5, 1, "Maharashtra Day / May Day", "Maharashtra Din / May Day", ["IN-MH", "IN-KA"])
+        fixed(8, 15, "Independence Day", "स्वतंत्रता दिवस")
+        fixed(10, 2, "Gandhi Jayanti", "गांधी जयंती")
+        fixed(11, 1, "Karnataka Rajyotsava", "ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ", ["IN-KA"])
+        fixed(12, 25, "Christmas Day", "Christmas Day")
+
+    else:
+        raise ValueError(f"Unsupported country code '{country}'")
+
+    h_list.sort(key=lambda x: (x["date"], x["name"]))
+    return h_list
+
+
+def list_countries() -> list[dict[str, Any]]:
+    """Return catalog metadata for all supported countries and their subdivisions."""
+    result = []
+    for code, c in COUNTRY_CATALOG.items():
+        result.append({
+            "code": c["code"],
+            "name": c["name"],
+            "localName": c["localName"],
+            "region": c["region"],
+            "weekend": tuple(c["weekend"]),
+            "subdivisionCount": len(c["subdivisions"]),
+            "subdivisions": dict(c["subdivisions"]),
+        })
+    return result
+
+
+def holidays_for_year(
+    country: str,
+    year: int = 2026,
+    subdivision: str | None = None,
+    include_regional_all: bool = False,
+) -> list[dict[str, Any]]:
+    """
+    Compute statutory public holidays for a country (and optional subdivision) in a given year.
+    Returns sorted list of dicts with:
+      date, name, localName, country, subdivision, nationwide, type, rule
+    """
+    country_code, sub_code = normalize_location(country, subdivision)
+    cache_key = f"{country_code}:{year}"
+    if cache_key not in _YEAR_HOLIDAY_CACHE:
+        _YEAR_HOLIDAY_CACHE[cache_key] = generate_country_holidays(country_code, year)
+    raw = _YEAR_HOLIDAY_CACHE[cache_key]
+
+    filtered = []
+    for h in raw:
+        if h["nationwide"]:
+            filtered.append({
+                "date": h["date"],
+                "name": h["name"],
+                "localName": h["localName"],
+                "country": country_code,
+                "subdivision": sub_code,
+                "subdivisions": None,
+                "nationwide": True,
+                "type": h["type"],
+                "rule": h["rule"],
+            })
+        elif sub_code:
+            if h.get("subdivisions") and sub_code in h["subdivisions"]:
+                filtered.append({
+                    "date": h["date"],
+                    "name": h["name"],
+                    "localName": h["localName"],
+                    "country": country_code,
+                    "subdivision": sub_code,
+                    "subdivisions": list(h["subdivisions"]),
+                    "nationwide": False,
+                    "type": h["type"],
+                    "rule": h["rule"],
+                })
+        elif include_regional_all:
+            filtered.append({
+                "date": h["date"],
+                "name": h["name"],
+                "localName": h["localName"],
+                "country": country_code,
+                "subdivision": None,
+                "subdivisions": list(h["subdivisions"]) if h.get("subdivisions") else None,
+                "nationwide": False,
+                "type": h["type"],
+                "rule": h["rule"],
+            })
+
+    return filtered
+
+
+def is_holiday(
+    d: DateInput,
+    country: str,
+    subdivision: str | None = None,
+) -> dict[str, Any] | None:
+    """
+    Check whether a given date is a statutory public holiday in country/subdivision.
+    Returns the holiday dict if it is a holiday, or None otherwise.
+    """
+    dt = parse_date(d)
+    country_code, sub_code = normalize_location(country, subdivision)
+    hols = holidays_for_year(country_code, year=dt.year, subdivision=sub_code)
+    iso = dt.isoformat()
+    for h in hols:
+        if h["date"] == iso:
+            return h
+    return None
+
+
+def is_business_day(
+    d: DateInput,
+    country: str,
+    subdivision: str | None = None,
+    weekend: tuple[int, ...] = (5, 6),
+) -> bool:
+    """
+    Determine if a given date is a business day (neither a weekend day nor a statutory holiday).
+    weekend: tuple of weekday indices (0=Monday, ..., 5=Saturday, 6=Sunday). Defaults to (5, 6).
+    """
+    dt = parse_date(d)
+    country_code, sub_code = normalize_location(country, subdivision)
+    wknd = weekend if weekend is not None else COUNTRY_CATALOG[country_code]["weekend"]
+    if dt.weekday() in wknd:
+        return False
+    return is_holiday(dt, country_code, subdivision=sub_code) is None
+
+
+def next_business_day(
+    d: DateInput,
+    country: str,
+    subdivision: str | None = None,
+    weekend: tuple[int, ...] = (5, 6),
+    include_today: bool = False,
+) -> str:
+    """
+    Return the next business day strictly after d (or on/after if include_today=True).
+    Returns ISO string YYYY-MM-DD.
+    """
+    dt = parse_date(d)
+    country_code, sub_code = normalize_location(country, subdivision)
+    cursor = dt if include_today else (dt + datetime.timedelta(days=1))
+    for _ in range(366):
+        if is_business_day(cursor, country_code, subdivision=sub_code, weekend=weekend):
+            return cursor.isoformat()
+        cursor += datetime.timedelta(days=1)
+    raise RuntimeError(f"Unable to resolve next business day within 366 days from {dt}")
+
+
+def add_business_days(
+    d: DateInput,
+    days: int,
+    country: str,
+    subdivision: str | None = None,
+    weekend: tuple[int, ...] = (5, 6),
+) -> str:
+    """
+    Add (or subtract) N business days to/from start date.
+    - If days == 0: returns start date if it is a business day, or next business day.
+    - If days > 0: advances N business days forward.
+    - If days < 0: steps |N| business days backward.
+    Returns ISO string YYYY-MM-DD.
+    """
+    dt = parse_date(d)
+    offset = int(days)
+    country_code, sub_code = normalize_location(country, subdivision)
+
+    if offset == 0:
+        if is_business_day(dt, country_code, subdivision=sub_code, weekend=weekend):
+            return dt.isoformat()
+        return next_business_day(dt, country_code, subdivision=sub_code, weekend=weekend)
+
+    step = 1 if offset > 0 else -1
+    remaining = abs(offset)
+    cursor = dt
+    while remaining > 0:
+        cursor += datetime.timedelta(days=step)
+        if is_business_day(cursor, country_code, subdivision=sub_code, weekend=weekend):
+            remaining -= 1
+    return cursor.isoformat()
+
+
+def business_days_between(
+    start_date: DateInput,
+    end_date: DateInput,
+    country: str,
+    subdivision: str | None = None,
+    inclusive: bool = False,
+    weekend: tuple[int, ...] = (5, 6),
+) -> dict[str, Any]:
+    """
+    Count business days, weekend days, and statutory holidays between start_date and end_date.
+    By default counts [start_date, end_date) when inclusive=False, or [start_date, end_date] when inclusive=True.
+    Returns summary dict.
+    """
+    s_dt = parse_date(start_date)
+    e_dt = parse_date(end_date)
+    country_code, sub_code = normalize_location(country, subdivision)
+    wknd = weekend if weekend is not None else COUNTRY_CATALOG[country_code]["weekend"]
+
+    if s_dt == e_dt and not inclusive:
+        return {
+            "start_date": s_dt.isoformat(),
+            "startDate": s_dt.isoformat(),
+            "end_date": e_dt.isoformat(),
+            "endDate": e_dt.isoformat(),
+            "country": country_code,
+            "subdivision": sub_code,
+            "inclusive": False,
+            "direction": 1,
+            "business_days": 0,
+            "businessDays": 0,
+            "inclusive_business_days": 1 if is_business_day(s_dt, country_code, sub_code, wknd) else 0,
+            "inclusiveBusinessDays": 1 if is_business_day(s_dt, country_code, sub_code, wknd) else 0,
+            "exclusive_business_days": 0,
+            "exclusiveBusinessDays": 0,
+            "calendar_days": 0,
+            "calendarDays": 0,
+            "weekend_days": 0,
+            "weekendDays": 0,
+            "holiday_days": 0,
+            "holidayDays": 0,
+            "excluded_holidays": [],
+            "excludedHolidays": [],
+        }
+
+    forward = s_dt <= e_dt
+    low_dt = s_dt if forward else e_dt
+    high_dt = e_dt if forward else s_dt
+    sign = 1 if forward else -1
+
+    holiday_map: dict[str, dict[str, Any]] = {}
+    for y in range(low_dt.year, high_dt.year + 1):
+        for h in holidays_for_year(country_code, year=y, subdivision=sub_code):
+            holiday_map[h["date"]] = h
+
+    calendar_days = 0
+    weekend_days = 0
+    holiday_days = 0
+    working_days = 0
+    excluded_holidays: list[dict[str, Any]] = []
+
+    cursor = low_dt
+    limit_cond = (lambda c: c <= high_dt) if inclusive else (lambda c: c < high_dt)
+    while limit_cond(cursor):
+        calendar_days += 1
+        iso = cursor.isoformat()
+        is_wknd = cursor.weekday() in wknd
+        hol = holiday_map.get(iso)
+        if is_wknd:
+            weekend_days += 1
+        elif hol is not None:
+            holiday_days += 1
+            excluded_holidays.append({
+                "date": hol["date"],
+                "name": hol["name"],
+                "localName": hol["localName"],
+                "rule": hol["rule"],
+            })
+        else:
+            working_days += 1
+        cursor += datetime.timedelta(days=1)
+
+    high_is_biz = is_business_day(high_dt, country_code, sub_code, wknd)
+    if inclusive:
+        inclusive_biz = working_days
+        exclusive_biz = max(0, working_days - (1 if high_is_biz else 0))
+    else:
+        inclusive_biz = working_days + (1 if high_is_biz else 0)
+        exclusive_biz = working_days
+
+    return {
+        "start_date": s_dt.isoformat(),
+        "startDate": s_dt.isoformat(),
+        "end_date": e_dt.isoformat(),
+        "endDate": e_dt.isoformat(),
+        "country": country_code,
+        "subdivision": sub_code,
+        "inclusive": inclusive,
+        "direction": sign,
+        "business_days": sign * working_days,
+        "businessDays": sign * working_days,
+        "inclusive_business_days": sign * inclusive_biz,
+        "inclusiveBusinessDays": sign * inclusive_biz,
+        "exclusive_business_days": sign * exclusive_biz,
+        "exclusiveBusinessDays": sign * exclusive_biz,
+        "calendar_days": sign * calendar_days,
+        "calendarDays": sign * calendar_days,
+        "weekend_days": weekend_days,
+        "weekendDays": weekend_days,
+        "holiday_days": holiday_days,
+        "holidayDays": holiday_days,
+        "excluded_holidays": excluded_holidays,
+        "excludedHolidays": excluded_holidays,
+    }
+
+
+def subdivision_matrix(country: str = "DE", year: int = 2026) -> dict[str, Any]:
+    """Compare statutory holidays across all subdivisions of a country."""
+    country_code, _ = normalize_location(country)
+    Y = int(year)
+    info = COUNTRY_CATALOG[country_code]
+    sub_codes = list(info["subdivisions"].keys())
+    all_holidays = generate_country_holidays(country_code, Y)
+
+    rows = []
+    for h in all_holidays:
+        applicability = {}
+        for sub in sub_codes:
+            applicability[sub] = h["nationwide"] or bool(h.get("subdivisions") and sub in h["subdivisions"])
+        rows.append({
+            "date": h["date"],
+            "name": h["name"],
+            "localName": h["localName"],
+            "nationwide": h["nationwide"],
+            "rule": h["rule"],
+            "applicability": applicability,
+        })
+
+    totals_by_sub = {}
+    for sub in sub_codes:
+        totals_by_sub[sub] = sum(1 for r in rows if r["applicability"].get(sub))
+
+    return {
+        "country": country_code,
+        "year": Y,
+        "subdivisions": dict(info["subdivisions"]),
+        "totalsBySubdivision": totals_by_sub,
+        "holidays": rows,
+    }
+
+
+# ---------------------------------------------------------------------------
+# School Holidays (Offline Seed + Deterministic Synthesis + Allowlisted Live)
+# ---------------------------------------------------------------------------
+
+def _load_bundled_seed() -> dict[str, Any] | None:
+    """Attempt to load data/seed.json if present in the project tree."""
+    candidates = [
+        Path(__file__).resolve().parent.parent.parent / "data" / "seed.json",
+        Path.cwd() / "data" / "seed.json",
+    ]
+    for p in candidates:
+        if p.is_file():
+            try:
+                with p.open("r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+    return None
+
+
+def synthesize_school_holidays(country: str, subdivision: str | None, year: int) -> list[dict[str, Any]]:
+    """Synthesize deterministic school holiday windows when requested offline outside seed."""
+    easter = gregorian_easter(year)
+    sub_code = subdivision or (f"{country}-BY" if country == "DE" else f"{country}-ALL")
+    return [
+        {
+            "country": country,
+            "subdivision": sub_code,
+            "year": year,
+            "name": f"Osterferien ({sub_code})",
+            "localName": "Osterferien",
+            "startDate": (easter - datetime.timedelta(days=6)).isoformat(),
+            "endDate": (easter + datetime.timedelta(days=5)).isoformat(),
+            "source": "deterministic-fallback",
+        },
+        {
+            "country": country,
+            "subdivision": sub_code,
+            "year": year,
+            "name": f"Sommerferien ({sub_code})",
+            "localName": "Sommerferien",
+            "startDate": f"{year:04d}-07-15",
+            "endDate": f"{year:04d}-08-25",
+            "source": "deterministic-fallback",
+        },
+        {
+            "country": country,
+            "subdivision": sub_code,
+            "year": year,
+            "name": f"Herbstferien ({sub_code})",
+            "localName": "Herbstferien",
+            "startDate": f"{year:04d}-10-19",
+            "endDate": f"{year:04d}-10-30",
+            "source": "deterministic-fallback",
+        },
+        {
+            "country": country,
+            "subdivision": sub_code,
+            "year": year,
+            "name": f"Weihnachtsferien ({sub_code})",
+            "localName": "Weihnachtsferien",
+            "startDate": f"{year:04d}-12-23",
+            "endDate": f"{year + 1:04d}-01-05",
+            "source": "deterministic-fallback",
+        },
+    ]
+
+
+def _normalize_ferien_api_payload(
+    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
+) -> list[dict[str, Any]]:
+    results = []
+    for item in payload:
+        sc = f"DE-{str(item.get('stateCode', '')).upper()}" if item.get("stateCode") else subdivision
+        start_raw = str(item.get("start") or item.get("startDate") or "")[:10]
+        end_raw = str(item.get("end") or item.get("endDate") or "")[:10]
+        raw_name = str(item.get("name") or "Schulferien")
+        pretty = raw_name[0].upper() + raw_name[1:] if raw_name else "Schulferien"
+        results.append({
+            "country": country,
+            "subdivision": sc,
+            "year": int(item.get("year") or year),
+            "name": pretty,
+            "localName": pretty.split()[0],
+            "startDate": start_raw,
+            "endDate": end_raw,
+            "source": "ferien-api.de",
+        })
+    return results
+
+
+def assert_allowed_url(url_str: str) -> urllib.parse.ParseResult:
+    """Validate that a live URL uses HTTPS and targets an allowlisted host."""
+    parsed = urllib.parse.urlparse(url_str)
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Security policy violation: only HTTPS URLs are allowed (got {parsed.scheme})")
+    host = parsed.netloc.lower().split(":")[0]
+    if host not in ALLOWED_LIVE_HOSTS:
+        raise ValueError(
+            f"Security policy violation: host '{host}' is not in ALLOWED_LIVE_HOSTS ({', '.join(ALLOWED_LIVE_HOSTS)})"
+        )
+    return parsed
+
+
+def school_holidays(
+    country: str = "DE",
+    subdivision: str = "DE-BY",
+    year: int = 2026,
+    live: bool = False,
+    timeout_sec: float = 3.0,
+    fetch_fn: Callable[[str], bytes] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Retrieve school holiday windows for a country/subdivision/year.
+    Uses offline seed data or deterministic synthesis by default.
+    When live=True and country=='DE', fetches from ferien-api.de (allowlisted HTTPS) with offline fallback.
+    """
+    country_code, sub_code = normalize_location(country, subdivision)
+    Y = int(year)
+
+    if live and country_code == "DE":
+        state_short = sub_code.replace("DE-", "") if sub_code else "BY"
+        url = f"https://ferien-api.de/api/v1/holidays/{urllib.parse.quote(state_short)}/{Y}"
+        assert_allowed_url(url)
+        try:
+            if fetch_fn is not None:
+                body = fetch_fn(url)
+            else:
+                req = urllib.request.Request(
+                    url,
+                    headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
+                )
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    body = resp.read()
+            data = json.loads(body.decode("utf-8"))
+            if isinstance(data, list) and data:
+                return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)
+        except Exception:
+            # Fallback to offline on network/parsing failure
+            pass
+
+    seed = _load_bundled_seed()
+    if seed and "schoolHolidays" in seed:
+        matches = [
+            w for w in seed["schoolHolidays"]
+            if w.get("country") == country_code
+            and w.get("year") == Y
+            and (not sub_code or w.get("subdivision") == sub_code)
+        ]
+        if matches:
+            return matches
+
+    return synthesize_school_holidays(country_code, sub_code, Y)

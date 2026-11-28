@@ -1,0 +1,352 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ALLOWED_LIVE_HOSTS,
+  COUNTRY_CATALOG,
+  assertAllowedUrl,
+  gregorianEaster,
+  orthodoxEaster,
+  nthWeekdayOfMonth,
+  japaneseVernalEquinox,
+  japaneseAutumnalEquinox,
+  listCountries,
+  listSources,
+  holidaysForYear,
+  isHoliday,
+  isBusinessDay,
+  nextBusinessDay,
+  addBusinessDays,
+  businessDaysBetween,
+  subdivisionMatrix,
+  schoolHolidays,
+  fetchSchoolHolidays
+} from '../src/index.mjs';
+import { createServer, normalizeIpKey, RateLimiter } from '../src/server.mjs';
+import { handleMcpRequest, MCP_PROTOCOL_VERSION } from '../src/mcp.mjs';
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CLI_PATH = path.resolve(__dirname, '..', 'src', 'cli.mjs');
+
+test('1. Computus: Meeus/Jones/Butcher Gregorian Easter & Julian/Orthodox Easter exactness', () => {
+  const expectedGregorian = {
+    2024: '2024-03-31',
+    2025: '2025-04-20',
+    2026: '2026-04-05',
+    2027: '2027-03-28',
+    2028: '2028-04-16',
+    2030: '2030-04-21',
+    2035: '2035-03-25'
+  };
+  for (const [year, date] of Object.entries(expectedGregorian)) {
+    assert.equal(gregorianEaster(Number(year)), date, `Gregorian Easter mismatch for ${year}`);
+  }
+
+  const expectedOrthodox = {
+    2024: '2024-05-05',
+    2025: '2025-04-20', // Coincides in 2025
+    2026: '2026-04-12',
+    2027: '2027-05-02',
+    2028: '2028-04-16'
+  };
+  for (const [year, date] of Object.entries(expectedOrthodox)) {
+    assert.equal(orthodoxEaster(Number(year)), date, `Orthodox Easter mismatch for ${year}`);
+  }
+});
+
+test('2. Nth-weekday & astronomical rules (US Thanksgiving, Memorial Day, Japanese Equinox & Happy Monday)', () => {
+  // US Thanksgiving 2026: 4th Thursday in November -> 2026-11-26
+  assert.equal(nthWeekdayOfMonth(2026, 11, 4, 4), '2026-11-26');
+  // US Memorial Day 2026: last Monday in May -> 2026-05-25
+  assert.equal(nthWeekdayOfMonth(2026, 5, 1, -1), '2026-05-25');
+  // US MLK Day 2026: 3rd Monday in January -> 2026-01-19
+  assert.equal(nthWeekdayOfMonth(2026, 1, 1, 3), '2026-01-19');
+
+  // Japanese Vernal & Autumnal Equinox 2026
+  assert.equal(japaneseVernalEquinox(2026), '2026-03-20');
+  assert.equal(japaneseAutumnalEquinox(2026), '2026-09-23');
+
+  // In 2026, Respect for the Aged Day is 3rd Mon of Sep (2026-09-21) and Autumnal Equinox is 2026-09-23,
+  // so 2026-09-22 becomes a Citizens' Holiday (Kokumin no Kyūjitsu) bridge!
+  const jp2026 = holidaysForYear('JP', { year: 2026 });
+  assert.ok(
+    jp2026.some((h) => h.date === '2026-09-22' && h.name.includes("Citizens' Holiday")),
+    'Expected 2026-09-22 Silver Week Citizens Holiday bridge in Japan'
+  );
+});
+
+test('3. All 16 German Bundesländer (DE-BW..DE-TH) statutory rules', () => {
+  const states = [
+    'DE-BW', 'DE-BY', 'DE-BE', 'DE-BB', 'DE-HB', 'DE-HH', 'DE-HE', 'DE-MV',
+    'DE-NI', 'DE-NW', 'DE-RP', 'DE-SL', 'DE-SN', 'DE-ST', 'DE-SH', 'DE-TH'
+  ];
+  assert.equal(states.length, 16);
+
+  // Heilige Drei Könige (Jan 6): BW, BY, ST only
+  assert.ok(isHoliday('2026-01-06', 'DE', { subdivision: 'DE-BY' }));
+  assert.ok(isHoliday('2026-01-06', 'DE', { subdivision: 'DE-BW' }));
+  assert.ok(isHoliday('2026-01-06', 'DE', { subdivision: 'DE-ST' }));
+  assert.equal(isHoliday('2026-01-06', 'DE', { subdivision: 'DE-BE' }), null);
+
+  // Internationaler Frauentag (Mar 8): BE, MV
+  assert.ok(isHoliday('2026-03-08', 'DE', { subdivision: 'DE-BE' }));
+  assert.ok(isHoliday('2026-03-08', 'DE', { subdivision: 'DE-MV' }));
+  assert.equal(isHoliday('2026-03-08', 'DE', { subdivision: 'DE-NW' }), null);
+
+  // Fronleichnam (Easter + 60 = 2026-06-04): BW, BY, HE, NW, RP, SL
+  assert.ok(isHoliday('2026-06-04', 'DE', { subdivision: 'DE-NW' }));
+  assert.ok(isHoliday('2026-06-04', 'DE', { subdivision: 'DE-HE' }));
+  assert.equal(isHoliday('2026-06-04', 'DE', { subdivision: 'DE-NI' }), null);
+
+  // Mariä Himmelfahrt (Aug 15): BY, SL
+  assert.ok(isHoliday('2026-08-15', 'DE', { subdivision: 'DE-BY' }));
+  assert.ok(isHoliday('2026-08-15', 'DE', { subdivision: 'DE-SL' }));
+  assert.equal(isHoliday('2026-08-15', 'DE', { subdivision: 'DE-BW' }), null);
+
+  // Weltkindertag (Sep 20): TH
+  assert.ok(isHoliday('2026-09-20', 'DE', { subdivision: 'DE-TH' }));
+  assert.equal(isHoliday('2026-09-20', 'DE', { subdivision: 'DE-SN' }), null);
+
+  // Reformationstag (Oct 31): BB, HB, HH, MV, NI, SN, ST, SH, TH (and nationwide in 2017)
+  assert.ok(isHoliday('2026-10-31', 'DE', { subdivision: 'DE-HH' }));
+  assert.ok(isHoliday('2026-10-31', 'DE', { subdivision: 'DE-SN' }));
+  assert.equal(isHoliday('2026-10-31', 'DE', { subdivision: 'DE-BY' }), null);
+  assert.ok(isHoliday('2017-10-31', 'DE', { subdivision: 'DE-BY' }), 'Reformationstag 2017 was nationwide');
+
+  // Allerheiligen (Nov 1): BW, BY, NW, RP, SL
+  assert.ok(isHoliday('2026-11-01', 'DE', { subdivision: 'DE-RP' }));
+  assert.equal(isHoliday('2026-11-01', 'DE', { subdivision: 'DE-BE' }), null);
+
+  // Buß- und Bettag (Wednesday before Nov 23 -> 2026-11-18): SN only
+  const buss = isHoliday('2026-11-18', 'DE', { subdivision: 'DE-SN' });
+  assert.ok(buss);
+  assert.equal(buss.localName, 'Buß- und Bettag');
+  assert.equal(isHoliday('2026-11-18', 'DE', { subdivision: 'DE-TH' }), null);
+
+  const matrix = subdivisionMatrix('DE', 2026);
+  assert.equal(Object.keys(matrix.subdivisions).length, 16);
+  assert.equal(matrix.totalsBySubdivision['DE-BY'], 13);
+  assert.equal(matrix.totalsBySubdivision['DE-BE'], 10);
+});
+
+test('4. 32 Countries coverage including AT-9, CH cantons, GB nations, US, Orthodox GR/RO', () => {
+  const countries = listCountries();
+  assert.ok(countries.length >= 30, `Expected 30+ countries, got ${countries.length}`);
+
+  for (const c of countries) {
+    const hols = holidaysForYear(c.code, 2026);
+    assert.ok(hols.length >= 4, `Expected at least 4 nationwide holidays for ${c.code}`);
+  }
+
+  // Austria AT-9 (Vienna) has Leopolditag on Nov 15
+  assert.ok(isHoliday('2026-11-15', 'AT', { subdivision: 'AT-9' }));
+  assert.equal(isHoliday('2026-11-15', 'AT', { subdivision: 'AT-5' }), null);
+  assert.ok(isHoliday('2026-09-24', 'AT', { subdivision: 'AT-5' })); // Rupertitag in Salzburg
+
+  // Switzerland CH-GE has Jeûne genevois (Thursday after 1st Sunday of September -> 2026-09-10)
+  assert.ok(isHoliday('2026-09-10', 'CH', { subdivision: 'CH-GE' }));
+  assert.equal(isHoliday('2026-09-10', 'CH', { subdivision: 'CH-ZH' }), null);
+
+  // UK Scotland vs England Summer Bank Holiday in August 2026
+  assert.ok(isHoliday('2026-08-03', 'GB-SCT'));
+  assert.equal(isHoliday('2026-08-03', 'GB-ENG'), null);
+  assert.ok(isHoliday('2026-08-31', 'GB-ENG'));
+
+  // US Independence Day 2026 falls on Saturday Jul 4 -> observed Friday Jul 3
+  assert.ok(isHoliday('2026-07-03', 'US'));
+
+  // Greece & Romania use Orthodox Easter (2026-04-12 -> Orthodox Easter Monday 2026-04-13)
+  assert.ok(isHoliday('2026-04-13', 'GR'));
+  assert.ok(isHoliday('2026-04-13', 'RO'));
+});
+
+test('5. Business-day & SLA calculator engine', () => {
+  // 2026-04-02 is Maundy Thursday (business day in DE)
+  // 2026-04-03 is Karfreitag (Good Friday, holiday)
+  // 2026-04-04 is Saturday
+  // 2026-04-05 is Easter Sunday
+  // 2026-04-06 is Ostermontag (Easter Monday, holiday)
+  // 2026-04-07 is Tuesday (next business day!)
+  assert.equal(isBusinessDay('2026-04-02', 'DE'), true);
+  assert.equal(isBusinessDay('2026-04-03', 'DE'), false);
+  assert.equal(isBusinessDay('2026-04-04', 'DE'), false);
+  assert.equal(isBusinessDay('2026-04-06', 'DE'), false);
+  assert.equal(nextBusinessDay('2026-04-02', 'DE'), '2026-04-07');
+
+  // Adding 1 business day to 2026-04-02 jumps across the 4-day Easter weekend to 2026-04-07
+  assert.equal(addBusinessDays('2026-04-02', 1, 'DE'), '2026-04-07');
+  assert.equal(addBusinessDays('2026-04-07', -1, 'DE'), '2026-04-02');
+
+  // Business days between 2026-04-01 (Wed) and 2026-04-10 (Fri) in DE
+  const diff = businessDaysBetween('2026-04-01', '2026-04-10', 'DE');
+  assert.equal(diff.calendarDays, 9);
+  assert.equal(diff.weekendDays, 2);
+  assert.equal(diff.holidayDays, 2); // Karfreitag + Ostermontag
+  assert.equal(diff.businessDays, 5); // Apr 1, 2, 7, 8, 9
+  assert.equal(diff.inclusiveBusinessDays, 6); // + Apr 10
+  assert.equal(diff.excludedHolidays.length, 2);
+});
+
+test('6. School holidays offline seed & allowlisted ferien-api.de live fetch', async () => {
+  const bySeed = schoolHolidays({ country: 'DE', subdivision: 'DE-BY', year: 2026 });
+  assert.ok(bySeed.length >= 5, 'Expected at least 5 school holiday windows for DE-BY in 2026');
+  assert.ok(bySeed.some((w) => w.localName === 'Sommerferien'));
+
+  // Test allowlist security enforcement
+  assert.ok(assertAllowedUrl('https://ferien-api.de/api/v1/holidays/BY/2026'));
+  assert.throws(() => assertAllowedUrl('http://ferien-api.de/api/v1/holidays/BY/2026'), /HTTPS/);
+  assert.throws(() => assertAllowedUrl('https://evil.example.com/holidays'), /ALLOWED_LIVE_HOSTS/);
+  assert.ok(ALLOWED_LIVE_HOSTS.includes('ferien-api.de'));
+
+  // Mocked live fetch from ferien-api.de
+  const mockedLive = await fetchSchoolHolidays({
+    country: 'DE',
+    subdivision: 'DE-BE',
+    year: 2026,
+    live: true,
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://ferien-api.de/api/v1/holidays/BE/2026');
+      return {
+        ok: true,
+        async json() {
+          return [
+            {
+              start: '2026-07-09T00:00Z',
+              end: '2026-08-22T00:00Z',
+              year: 2026,
+              stateCode: 'BE',
+              name: 'sommerferien berlin 2026'
+            }
+          ];
+        }
+      };
+    }
+  });
+  assert.equal(mockedLive.mode, 'live');
+  assert.equal(mockedLive.windows[0].startDate, '2026-07-09');
+  assert.equal(mockedLive.windows[0].subdivision, 'DE-BE');
+});
+
+test('7. HTTP Server: OpenAPI 3.1.0, endpoints, ETag 304, and IPv6 /64 RateLimiter', async () => {
+  // Verify IPv6 /64 prefix collapsing
+  assert.equal(
+    normalizeIpKey('2001:db8:abcd:0012:1111:2222:3333:4444'),
+    normalizeIpKey('2001:db8:abcd:0012:9999:8888:7777:6666')
+  );
+  assert.equal(normalizeIpKey('2001:db8:abcd:12::1'), '2001:0db8:abcd:0012::/64');
+
+  const limiter = new RateLimiter({ maxRequests: 2, windowMs: 60_000 });
+  assert.equal(limiter.consume('2001:db8:1:2::a').allowed, true);
+  assert.equal(limiter.consume('2001:db8:1:2::b').allowed, true);
+  assert.equal(limiter.consume('2001:db8:1:2::c').allowed, false);
+
+  const server = createServer({ maxRequests: 50, windowMs: 60_000 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const healthRes = await fetch(`${base}/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.status, 'ok');
+
+    const oaRes = await fetch(`${base}/openapi.json`);
+    assert.equal(oaRes.status, 200);
+    const oa = await oaRes.json();
+    assert.equal(oa.openapi, '3.1.0');
+
+    const holRes = await fetch(`${base}/v1/holidays/DE/2026?subdivision=DE-BY`);
+    assert.equal(holRes.status, 200);
+    const etag = holRes.headers.get('etag');
+    assert.ok(etag);
+    const holBody = await holRes.json();
+    assert.equal(holBody.count, 13);
+
+    // ETag 304 Not Modified check
+    const cachedRes = await fetch(`${base}/v1/holidays/DE/2026?subdivision=DE-BY`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(cachedRes.status, 304);
+
+    // Check endpoint
+    const checkRes = await fetch(`${base}/v1/check?date=2026-06-04&country=DE&subdivision=DE-BY`);
+    assert.equal(checkRes.status, 200);
+    const checkBody = await checkRes.json();
+    assert.equal(checkBody.isHoliday, true);
+    assert.equal(checkBody.holiday.localName, 'Fronleichnam');
+
+    // Business days between
+    const btwRes = await fetch(
+      `${base}/v1/business-days/between?startDate=2026-04-01&endDate=2026-04-10&country=DE`
+    );
+    assert.equal(btwRes.status, 200);
+    const btwBody = await btwRes.json();
+    assert.equal(btwBody.businessDays, 5);
+
+    // Business days add
+    const addRes = await fetch(
+      `${base}/v1/business-days/add?date=2026-04-02&days=1&country=DE`
+    );
+    assert.equal(addRes.status, 200);
+    const addBody = await addRes.json();
+    assert.equal(addBody.resultDate, '2026-04-07');
+
+    // School holidays
+    const schRes = await fetch(`${base}/v1/school-holidays?country=DE&subdivision=DE-NW&year=2026`);
+    assert.equal(schRes.status, 200);
+    const schBody = await schRes.json();
+    assert.ok(schBody.count >= 4);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('8. MCP 2024-11-05 JSON-RPC & CLI contracts', async () => {
+  const initRes = await handleMcpRequest({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {}
+  });
+  assert.equal(initRes.result.protocolVersion, MCP_PROTOCOL_VERSION);
+
+  const listRes = await handleMcpRequest({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/list'
+  });
+  assert.ok(listRes.result.tools.length >= 6);
+
+  const callRes = await handleMcpRequest({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: {
+      name: 'check_date',
+      arguments: { date: '2026-10-03', country: 'DE' }
+    }
+  });
+  const parsed = JSON.parse(callRes.result.content[0].text);
+  assert.equal(parsed.isHoliday, true);
+  assert.equal(parsed.holiday.localName, 'Tag der Deutschen Einheit');
+
+  // CLI execution check
+  const { stdout } = await execFileAsync(process.execPath, [
+    CLI_PATH,
+    'holidays',
+    'DE',
+    '2026',
+    '--subdivision',
+    'DE-SN',
+    '--json'
+  ]);
+  const cliOut = JSON.parse(stdout);
+  assert.equal(cliOut.subdivision, 'DE-SN');
+  assert.ok(cliOut.holidays.some((h) => h.localName === 'Buß- und Bettag'));
+});

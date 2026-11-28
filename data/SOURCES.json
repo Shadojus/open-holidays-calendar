@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0.0",
+  "package": "@shadojus/open-holidays-calendar",
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "allowedLiveHosts": [
+    "ferien-api.de",
+    "date.nager.at",
+    "openholidaysapi.org"
+  ],
+  "sources": [
+    {
+      "id": "computus-meeus-butcher",
+      "name": "Meeus/Jones/Butcher Gregorian & Julian Computus",
+      "type": "algorithmic",
+      "license": "Public Domain",
+      "url": "https://en.wikipedia.org/wiki/Date_of_Easter#Anonymous_Gregorian_algorithm",
+      "description": "Exact deterministic algorithm for Gregorian Easter Sunday (valid for all Gregorian calendar years) and Julian Easter Sunday converted to Gregorian calendar dates."
+    },
+    {
+      "id": "de-feiertagsgesetze",
+      "name": "Federal & State Public Holiday Laws of Germany (Feiertagsgesetze der 16 Bundesländer)",
+      "type": "statutory",
+      "license": "Public Domain (§ 5 UrhG Official Works)",
+      "url": "https://www.bmi.bund.de/DE/themen/verfassung/staatliche-symbole/nationale-feiertage/nationale-feiertage-node.html",
+      "description": "Statutory nationwide and state-level public holidays across all 16 German Bundesländer (DE-BW through DE-TH)."
+    },
+    {
+      "id": "at-arbeitsruhegesetz",
+      "name": "Austrian Arbeitsruhegesetz (ARG) & State Patron Statutes (9 Bundesländer)",
+      "type": "statutory",
+      "license": "Public Domain (Official Statutory Texts)",
+      "url": "https://www.ris.bka.gv.at/",
+      "description": "Federal public holidays and state-level holidays across all 9 Austrian Bundesländer (AT-1 through AT-9)."
+    },
+    {
+      "id": "ch-cantonal-holidays",
+      "name": "Swiss Federal & Cantonal Holiday Regulations (ArG Art. 20a)",
+      "type": "statutory",
+      "license": "Public Domain (Official Federal Chancellery Texts)",
+      "url": "https://www.bj.admin.ch/",
+      "description": "Statutory public holidays across Swiss Cantons including CH-ZH, CH-BE, CH-GE, CH-TI, CH-VD, CH-VS, CH-ZG, CH-LU, CH-BS, CH-SG, CH-AG."
+    },
+    {
+      "id": "us-usc-title5-6103",
+      "name": "United States Code Title 5 § 6103 Federal Holidays & State Observances",
+      "type": "statutory",
+      "license": "Public Domain (17 U.S.C. § 105)",
+      "url": "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/",
+      "description": "11 U.S. federal statutory holidays with Friday/Monday weekend observance shifting rules and major state holidays."
+    },
+    {
+      "id": "jp-Cabinet-Holiday-Act",
+      "name": "Japanese Act on National Holidays (Shukujitsu-hō, Act No. 178 of 1948)",
+      "type": "statutory",
+      "license": "Public Domain (Statutory Law)",
+      "url": "https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html",
+      "description": "Japanese National Holidays including astronomical Vernal/Autumnal Equinox approximations, Happy Monday system, Citizens' Holiday bridging, and Sunday substitute holidays (Furikae Kyūjitsu)."
+    },
+    {
+      "id": "ferien-api-de",
+      "name": "ferien-api.de German KMK School Holiday Windows",
+      "type": "live-and-seed",
+      "license": "MIT / KMK Public Schedules",
+      "url": "https://ferien-api.de/api/v1/holidays/{state}/{year}",
+      "allowedHost": "ferien-api.de",
+      "description": "Kultusministerkonferenz (KMK) school vacation schedules across all 16 German Bundesländer, bundled offline in data/seed.json with optional live HTTPS refresh."
+    },
+    {
+      "id": "openholidays-eu",
+      "name": "OpenHolidays API European School & Public Holiday Reference",
+      "type": "reference",
+      "license": "CC BY 4.0 / Public Domain",
+      "url": "https://openholidaysapi.org/",
+      "allowedHost": "openholidaysapi.org",
+      "description": "Reference schema and cross-border school break dates for AT, CH, FR, NL, BE, PL."
+    }
+  ]
+}

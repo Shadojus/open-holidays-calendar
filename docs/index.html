@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>open-holidays-calendar · Explorer</title>
+<meta name="description" content="Deterministic worldwide public holidays, subdivision matrix, school breaks and business-day SLA calculator. Runs fully client-side.">
+<link rel="stylesheet" href="styles.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1><span>◆</span> open-holidays-calendar</h1>
+  <p>Deterministic worldwide public holidays · subdivision matrix · school breaks · business-day SLA. Computed in your browser, no network.</p>
+  <div class="bar">
+    <label>Country<select id="cc"></select></label>
+    <label>Subdivision<select id="sub"></select></label>
+    <label>Year<select id="yr"></select></label>
+  </div>
+</header>
+<main>
+  <section id="heatmap">
+    <h2>Year Heatmap</h2>
+    <p id="stats"></p>
+    <div class="wrap"><div id="heat"></div><div id="insp" aria-live="polite"></div></div>
+    <div class="legend">
+      <span><i style="background:#F59E0B"></i>Public holiday</span>
+      <span><i style="border:1px dashed #F59E0B"></i>Subdivision holiday</span>
+      <span><i style="background:#A855F7"></i>School break (sample, DE)</span>
+      <span><i style="background:#111827"></i>Weekend</span>
+      <span><i style="background:#10B981"></i>Business day</span>
+    </div>
+  </section>
+
+  <section id="matrixsec">
+    <h2>Subdivision Holiday Matrix</h2>
+    <div class="row"><label>Region set<select id="mcc"></select></label><span class="dim">✓ applies · — does not · totals for the selected year</span></div>
+    <div id="matrix"></div>
+  </section>
+
+  <section id="sla">
+    <h2>Working-Day &amp; SLA Calculator</h2>
+    <div class="row">
+      <label>Mode<select id="mode"><option value="between">Start → End</option><option value="plus">Start + N business days</option></select></label>
+      <label>Start<input type="date" id="sd"></label>
+      <label id="edw">End<input type="date" id="ed"></label>
+      <label id="nbw">Business days (N)<input type="number" id="nb" min="0" max="5000" value="10"></label>
+    </div>
+    <div id="calcout"></div>
+    <p class="dim">Uses the country/subdivision selected above. Weekends = Sat/Sun.</p>
+  </section>
+
+  <section id="start">
+    <h2>Quickstart</h2>
+    <div id="tabs"></div>
+    <pre id="code"></pre>
+    <button id="copy">Copy</button>
+  </section>
+</main>
+<footer>MIT · @shadojus/open-holidays-calendar · School-break windows are illustrative samples; regional rules are simplified, verify before legal or payroll use.</footer>
+</body>
+</html>

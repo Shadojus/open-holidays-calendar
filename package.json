@@ -1,0 +1,51 @@
+{
+  "name": "@shadojus/open-holidays-calendar",
+  "version": "1.0.0",
+  "description": "Zero-dependency deterministic worldwide public holidays (subdivision-level), school breaks & business-day SLA calculator with REST API, CLI & MCP server.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    },
+    "./rules": "./src/rules.mjs",
+    "./server": "./src/server.mjs",
+    "./mcp": "./src/mcp.mjs"
+  },
+  "bin": {
+    "open-holidays-calendar": "./src/cli.mjs"
+  },
+  "files": [
+    "src/",
+    "data/",
+    "tools/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:data": "node tools/build-data.mjs",
+    "check:data": "node tools/build-data.mjs --check",
+    "start": "node src/server.mjs",
+    "mcp": "node src/mcp.mjs",
+    "test": "node --test test/contract.test.mjs"
+  },
+  "keywords": [
+    "holidays",
+    "public-holidays",
+    "business-days",
+    "working-days",
+    "school-holidays",
+    "bundeslaender",
+    "easter",
+    "calendar",
+    "mcp",
+    "openapi"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {}
+}

@@ -1,0 +1,1344 @@
+{
+  "schemaVersion": "1.0.0",
+  "package": "@shadojus/open-holidays-calendar",
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "countryCount": 32,
+  "computusTable": {
+    "2020": {
+      "gregorianEaster": "2020-04-12",
+      "orthodoxEaster": "2020-04-19"
+    },
+    "2021": {
+      "gregorianEaster": "2021-04-04",
+      "orthodoxEaster": "2021-05-02"
+    },
+    "2022": {
+      "gregorianEaster": "2022-04-17",
+      "orthodoxEaster": "2022-04-24"
+    },
+    "2023": {
+      "gregorianEaster": "2023-04-09",
+      "orthodoxEaster": "2023-04-16"
+    },
+    "2024": {
+      "gregorianEaster": "2024-03-31",
+      "orthodoxEaster": "2024-05-05"
+    },
+    "2025": {
+      "gregorianEaster": "2025-04-20",
+      "orthodoxEaster": "2025-04-20"
+    },
+    "2026": {
+      "gregorianEaster": "2026-04-05",
+      "orthodoxEaster": "2026-04-12"
+    },
+    "2027": {
+      "gregorianEaster": "2027-03-28",
+      "orthodoxEaster": "2027-05-02"
+    },
+    "2028": {
+      "gregorianEaster": "2028-04-16",
+      "orthodoxEaster": "2028-04-16"
+    },
+    "2029": {
+      "gregorianEaster": "2029-04-01",
+      "orthodoxEaster": "2029-04-08"
+    },
+    "2030": {
+      "gregorianEaster": "2030-04-21",
+      "orthodoxEaster": "2030-04-28"
+    },
+    "2031": {
+      "gregorianEaster": "2031-04-13",
+      "orthodoxEaster": "2031-04-13"
+    },
+    "2032": {
+      "gregorianEaster": "2032-03-28",
+      "orthodoxEaster": "2032-05-02"
+    },
+    "2033": {
+      "gregorianEaster": "2033-04-17",
+      "orthodoxEaster": "2033-04-24"
+    },
+    "2034": {
+      "gregorianEaster": "2034-04-09",
+      "orthodoxEaster": "2034-04-09"
+    },
+    "2035": {
+      "gregorianEaster": "2035-03-25",
+      "orthodoxEaster": "2035-04-29"
+    }
+  },
+  "countries": {
+    "DE": {
+      "code": "DE",
+      "name": "Germany",
+      "localName": "Deutschland",
+      "region": "Europe",
+      "subdivisionCount": 16,
+      "subdivisions": {
+        "DE-BW": "Baden-Württemberg",
+        "DE-BY": "Bayern",
+        "DE-BE": "Berlin",
+        "DE-BB": "Brandenburg",
+        "DE-HB": "Bremen",
+        "DE-HH": "Hamburg",
+        "DE-HE": "Hessen",
+        "DE-MV": "Mecklenburg-Vorpommern",
+        "DE-NI": "Niedersachsen",
+        "DE-NW": "Nordrhein-Westfalen",
+        "DE-RP": "Rheinland-Pfalz",
+        "DE-SL": "Saarland",
+        "DE-SN": "Sachsen",
+        "DE-ST": "Sachsen-Anhalt",
+        "DE-SH": "Schleswig-Holstein",
+        "DE-TH": "Thüringen"
+      },
+      "holidays2026Count": 19,
+      "nationwide2026Count": 9
+    },
+    "AT": {
+      "code": "AT",
+      "name": "Austria",
+      "localName": "Österreich",
+      "region": "Europe",
+      "subdivisionCount": 9,
+      "subdivisions": {
+        "AT-1": "Burgenland",
+        "AT-2": "Kärnten",
+        "AT-3": "Niederösterreich",
+        "AT-4": "Oberösterreich",
+        "AT-5": "Salzburg",
+        "AT-6": "Steiermark",
+        "AT-7": "Tirol",
+        "AT-8": "Vorarlberg",
+        "AT-9": "Wien"
+      },
+      "holidays2026Count": 19,
+      "nationwide2026Count": 13
+    },
+    "CH": {
+      "code": "CH",
+      "name": "Switzerland",
+      "localName": "Schweiz / Suisse / Svizzera",
+      "region": "Europe",
+      "subdivisionCount": 26,
+      "subdivisions": {
+        "CH-ZH": "Zürich",
+        "CH-BE": "Bern",
+        "CH-LU": "Luzern",
+        "CH-UR": "Uri",
+        "CH-SZ": "Schwyz",
+        "CH-OW": "Obwalden",
+        "CH-NW": "Nidwalden",
+        "CH-GL": "Glarus",
+        "CH-ZG": "Zug",
+        "CH-FR": "Fribourg",
+        "CH-SO": "Solothurn",
+        "CH-BS": "Basel-Stadt",
+        "CH-BL": "Basel-Landschaft",
+        "CH-SH": "Schaffhausen",
+        "CH-AR": "Appenzell Ausserrhoden",
+        "CH-AI": "Appenzell Innerrhoden",
+        "CH-SG": "St. Gallen",
+        "CH-GR": "Graubünden",
+        "CH-AG": "Aargau",
+        "CH-TG": "Thurgau",
+        "CH-TI": "Ticino",
+        "CH-VD": "Vaud",
+        "CH-VS": "Valais",
+        "CH-NE": "Neuchâtel",
+        "CH-GE": "Genève",
+        "CH-JU": "Jura"
+      },
+      "holidays2026Count": 19,
+      "nationwide2026Count": 4
+    },
+    "FR": {
+      "code": "FR",
+      "name": "France",
+      "localName": "France",
+      "region": "Europe",
+      "subdivisionCount": 4,
+      "subdivisions": {
+        "FR-57": "Moselle (Alsace-Moselle)",
+        "FR-67": "Bas-Rhin (Alsace-Moselle)",
+        "FR-68": "Haut-Rhin (Alsace-Moselle)",
+        "FR-IDF": "Île-de-France"
+      },
+      "holidays2026Count": 13,
+      "nationwide2026Count": 11
+    },
+    "IT": {
+      "code": "IT",
+      "name": "Italy",
+      "localName": "Italia",
+      "region": "Europe",
+      "subdivisionCount": 5,
+      "subdivisions": {
+        "IT-RM": "Roma",
+        "IT-MI": "Milano",
+        "IT-TO": "Torino",
+        "IT-NA": "Napoli",
+        "IT-BZ": "Bolzano / Südtirol"
+      },
+      "holidays2026Count": 16,
+      "nationwide2026Count": 11
+    },
+    "ES": {
+      "code": "ES",
+      "name": "Spain",
+      "localName": "España",
+      "region": "Europe",
+      "subdivisionCount": 6,
+      "subdivisions": {
+        "ES-MD": "Comunidad de Madrid",
+        "ES-CT": "Catalunya",
+        "ES-AN": "Andalucía",
+        "ES-PV": "País Vasco",
+        "ES-VC": "Comunitat Valenciana",
+        "ES-GA": "Galicia"
+      },
+      "holidays2026Count": 20,
+      "nationwide2026Count": 10
+    },
+    "NL": {
+      "code": "NL",
+      "name": "Netherlands",
+      "localName": "Nederland",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
+    },
+    "BE": {
+      "code": "BE",
+      "name": "Belgium",
+      "localName": "België / Belgique",
+      "region": "Europe",
+      "subdivisionCount": 3,
+      "subdivisions": {
+        "BE-VLG": "Vlaanderen",
+        "BE-WAL": "Wallonie",
+        "BE-BRU": "Brussels-Capital Region"
+      },
+      "holidays2026Count": 12,
+      "nationwide2026Count": 10
+    },
+    "PL": {
+      "code": "PL",
+      "name": "Poland",
+      "localName": "Polska",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 14,
+      "nationwide2026Count": 14
+    },
+    "SE": {
+      "code": "SE",
+      "name": "Sweden",
+      "localName": "Sverige",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 16,
+      "nationwide2026Count": 16
+    },
+    "NO": {
+      "code": "NO",
+      "name": "Norway",
+      "localName": "Norge",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
+    },
+    "FI": {
+      "code": "FI",
+      "name": "Finland",
+      "localName": "Suomi",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 15,
+      "nationwide2026Count": 15
+    },
+    "DK": {
+      "code": "DK",
+      "name": "Denmark",
+      "localName": "Danmark",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
+    },
+    "GB": {
+      "code": "GB",
+      "name": "United Kingdom",
+      "localName": "United Kingdom",
+      "region": "Europe",
+      "subdivisionCount": 4,
+      "subdivisions": {
+        "GB-ENG": "England",
+        "GB-WLS": "Wales",
+        "GB-SCT": "Scotland",
+        "GB-NIR": "Northern Ireland"
+      },
+      "holidays2026Count": 15,
+      "nationwide2026Count": 7
+    },
+    "IE": {
+      "code": "IE",
+      "name": "Ireland",
+      "localName": "Éire / Ireland",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
+    },
+    "US": {
+      "code": "US",
+      "name": "United States",
+      "localName": "United States",
+      "region": "Americas",
+      "subdivisionCount": 7,
+      "subdivisions": {
+        "US-CA": "California",
+        "US-NY": "New York",
+        "US-TX": "Texas",
+        "US-MA": "Massachusetts",
+        "US-IL": "Illinois",
+        "US-FL": "Florida",
+        "US-DC": "District of Columbia"
+      },
+      "holidays2026Count": 16,
+      "nationwide2026Count": 12
+    },
+    "CA": {
+      "code": "CA",
+      "name": "Canada",
+      "localName": "Canada",
+      "region": "Americas",
+      "subdivisionCount": 5,
+      "subdivisions": {
+        "CA-ON": "Ontario",
+        "CA-QC": "Québec",
+        "CA-BC": "British Columbia",
+        "CA-AB": "Alberta",
+        "CA-NS": "Nova Scotia"
+      },
+      "holidays2026Count": 15,
+      "nationwide2026Count": 8
+    },
+    "AU": {
+      "code": "AU",
+      "name": "Australia",
+      "localName": "Australia",
+      "region": "Oceania",
+      "subdivisionCount": 8,
+      "subdivisions": {
+        "AU-NSW": "New South Wales",
+        "AU-VIC": "Victoria",
+        "AU-QLD": "Queensland",
+        "AU-WA": "Western Australia",
+        "AU-SA": "South Australia",
+        "AU-TAS": "Tasmania",
+        "AU-ACT": "Australian Capital Territory",
+        "AU-NT": "Northern Territory"
+      },
+      "holidays2026Count": 16,
+      "nationwide2026Count": 8
+    },
+    "NZ": {
+      "code": "NZ",
+      "name": "New Zealand",
+      "localName": "Aotearoa / New Zealand",
+      "region": "Oceania",
+      "subdivisionCount": 3,
+      "subdivisions": {
+        "NZ-AKL": "Auckland",
+        "NZ-WGN": "Wellington",
+        "NZ-CAN": "Canterbury"
+      },
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
+    },
+    "JP": {
+      "code": "JP",
+      "name": "Japan",
+      "localName": "日本",
+      "region": "Asia",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 18,
+      "nationwide2026Count": 18
+    },
+    "BR": {
+      "code": "BR",
+      "name": "Brazil",
+      "localName": "Brasil",
+      "region": "Americas",
+      "subdivisionCount": 2,
+      "subdivisions": {
+        "BR-SP": "São Paulo",
+        "BR-RJ": "Rio de Janeiro"
+      },
+      "holidays2026Count": 14,
+      "nationwide2026Count": 13
+    },
+    "MX": {
+      "code": "MX",
+      "name": "Mexico",
+      "localName": "México",
+      "region": "Americas",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 9,
+      "nationwide2026Count": 9
+    },
+    "ZA": {
+      "code": "ZA",
+      "name": "South Africa",
+      "localName": "South Africa",
+      "region": "Africa",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
+    },
+    "PT": {
+      "code": "PT",
+      "name": "Portugal",
+      "localName": "Portugal",
+      "region": "Europe",
+      "subdivisionCount": 2,
+      "subdivisions": {
+        "PT-11": "Lisboa",
+        "PT-13": "Porto"
+      },
+      "holidays2026Count": 16,
+      "nationwide2026Count": 14
+    },
+    "CZ": {
+      "code": "CZ",
+      "name": "Czechia",
+      "localName": "Česko",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
+    },
+    "HU": {
+      "code": "HU",
+      "name": "Hungary",
+      "localName": "Magyarország",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
+    },
+    "RO": {
+      "code": "RO",
+      "name": "Romania",
+      "localName": "România",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 17,
+      "nationwide2026Count": 17
+    },
+    "GR": {
+      "code": "GR",
+      "name": "Greece",
+      "localName": "Ελλάδα",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
+    },
+    "BG": {
+      "code": "BG",
+      "name": "Bulgaria",
+      "localName": "България",
+      "region": "Europe",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 14,
+      "nationwide2026Count": 14
+    },
+    "SG": {
+      "code": "SG",
+      "name": "Singapore",
+      "localName": "Singapore",
+      "region": "Asia",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 5,
+      "nationwide2026Count": 5
+    },
+    "KR": {
+      "code": "KR",
+      "name": "South Korea",
+      "localName": "대한민국",
+      "region": "Asia",
+      "subdivisionCount": 0,
+      "subdivisions": {},
+      "holidays2026Count": 8,
+      "nationwide2026Count": 8
+    },
+    "IN": {
+      "code": "IN",
+      "name": "India",
+      "localName": "भारत / India",
+      "region": "Asia",
+      "subdivisionCount": 3,
+      "subdivisions": {
+        "IN-MH": "Maharashtra",
+        "IN-DL": "Delhi",
+        "IN-KA": "Karnataka"
+      },
+      "holidays2026Count": 7,
+      "nationwide2026Count": 5
+    }
+  },
+  "schoolHolidays": [
+    {
+      "country": "DE",
+      "subdivision": "DE-BW",
+      "year": 2026,
+      "name": "Osterferien Baden-Württemberg",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-11",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BW",
+      "year": 2026,
+      "name": "Pfingstferien Baden-Württemberg",
+      "localName": "Pfingstferien",
+      "startDate": "2026-05-26",
+      "endDate": "2026-06-05",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BW",
+      "year": 2026,
+      "name": "Sommerferien Baden-Württemberg",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-30",
+      "endDate": "2026-09-12",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BW",
+      "year": 2026,
+      "name": "Herbstferien Baden-Württemberg",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-26",
+      "endDate": "2026-10-30",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BW",
+      "year": 2026,
+      "name": "Weihnachtsferien Baden-Württemberg",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-09",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Winterferien Bayern",
+      "localName": "Frühjahrsferien",
+      "startDate": "2026-02-16",
+      "endDate": "2026-02-20",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Osterferien Bayern",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Pfingstferien Bayern",
+      "localName": "Pfingstferien",
+      "startDate": "2026-05-26",
+      "endDate": "2026-06-05",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Sommerferien Bayern",
+      "localName": "Sommerferien",
+      "startDate": "2026-08-03",
+      "endDate": "2026-09-14",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Herbstferien Bayern",
+      "localName": "Herbstferien",
+      "startDate": "2026-11-02",
+      "endDate": "2026-11-06",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BY",
+      "year": 2026,
+      "name": "Weihnachtsferien Bayern",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-24",
+      "endDate": "2027-01-08",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BE",
+      "year": 2026,
+      "name": "Winterferien Berlin",
+      "localName": "Winterferien",
+      "startDate": "2026-02-02",
+      "endDate": "2026-02-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BE",
+      "year": 2026,
+      "name": "Osterferien Berlin",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BE",
+      "year": 2026,
+      "name": "Sommerferien Berlin",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-09",
+      "endDate": "2026-08-22",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BE",
+      "year": 2026,
+      "name": "Herbstferien Berlin",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-19",
+      "endDate": "2026-10-31",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BE",
+      "year": 2026,
+      "name": "Weihnachtsferien Berlin",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BB",
+      "year": 2026,
+      "name": "Winterferien Brandenburg",
+      "localName": "Winterferien",
+      "startDate": "2026-02-02",
+      "endDate": "2026-02-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BB",
+      "year": 2026,
+      "name": "Osterferien Brandenburg",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BB",
+      "year": 2026,
+      "name": "Sommerferien Brandenburg",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-09",
+      "endDate": "2026-08-22",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BB",
+      "year": 2026,
+      "name": "Herbstferien Brandenburg",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-19",
+      "endDate": "2026-10-30",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-BB",
+      "year": 2026,
+      "name": "Weihnachtsferien Brandenburg",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HB",
+      "year": 2026,
+      "name": "Winterferien Bremen",
+      "localName": "Halbjahresferien",
+      "startDate": "2026-02-02",
+      "endDate": "2026-02-03",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HB",
+      "year": 2026,
+      "name": "Osterferien Bremen",
+      "localName": "Osterferien",
+      "startDate": "2026-03-23",
+      "endDate": "2026-04-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HB",
+      "year": 2026,
+      "name": "Sommerferien Bremen",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-02",
+      "endDate": "2026-08-12",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HB",
+      "year": 2026,
+      "name": "Herbstferien Bremen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-12",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HB",
+      "year": 2026,
+      "name": "Weihnachtsferien Bremen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-09",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HH",
+      "year": 2026,
+      "name": "Frühjahrsferien Hamburg",
+      "localName": "Frühjahrsferien",
+      "startDate": "2026-03-02",
+      "endDate": "2026-03-13",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HH",
+      "year": 2026,
+      "name": "Pfingstferien Hamburg",
+      "localName": "Pfingstferien",
+      "startDate": "2026-05-11",
+      "endDate": "2026-05-15",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HH",
+      "year": 2026,
+      "name": "Sommerferien Hamburg",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-09",
+      "endDate": "2026-08-19",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HH",
+      "year": 2026,
+      "name": "Herbstferien Hamburg",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-19",
+      "endDate": "2026-10-30",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HH",
+      "year": 2026,
+      "name": "Weihnachtsferien Hamburg",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-21",
+      "endDate": "2027-01-01",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HE",
+      "year": 2026,
+      "name": "Osterferien Hessen",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HE",
+      "year": 2026,
+      "name": "Sommerferien Hessen",
+      "localName": "Sommerferien",
+      "startDate": "2026-06-29",
+      "endDate": "2026-08-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HE",
+      "year": 2026,
+      "name": "Herbstferien Hessen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-05",
+      "endDate": "2026-10-17",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-HE",
+      "year": 2026,
+      "name": "Weihnachtsferien Hessen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-12",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-MV",
+      "year": 2026,
+      "name": "Winterferien Mecklenburg-Vorpommern",
+      "localName": "Winterferien",
+      "startDate": "2026-02-09",
+      "endDate": "2026-02-20",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-MV",
+      "year": 2026,
+      "name": "Osterferien Mecklenburg-Vorpommern",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-08",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-MV",
+      "year": 2026,
+      "name": "Sommerferien Mecklenburg-Vorpommern",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-13",
+      "endDate": "2026-08-22",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-MV",
+      "year": 2026,
+      "name": "Herbstferien Mecklenburg-Vorpommern",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-19",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-MV",
+      "year": 2026,
+      "name": "Weihnachtsferien Mecklenburg-Vorpommern",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-21",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NI",
+      "year": 2026,
+      "name": "Winterferien Niedersachsen",
+      "localName": "Halbjahresferien",
+      "startDate": "2026-02-02",
+      "endDate": "2026-02-03",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NI",
+      "year": 2026,
+      "name": "Osterferien Niedersachsen",
+      "localName": "Osterferien",
+      "startDate": "2026-03-23",
+      "endDate": "2026-04-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NI",
+      "year": 2026,
+      "name": "Sommerferien Niedersachsen",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-02",
+      "endDate": "2026-08-12",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NI",
+      "year": 2026,
+      "name": "Herbstferien Niedersachsen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-12",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NI",
+      "year": 2026,
+      "name": "Weihnachtsferien Niedersachsen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-09",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NW",
+      "year": 2026,
+      "name": "Osterferien Nordrhein-Westfalen",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-11",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NW",
+      "year": 2026,
+      "name": "Sommerferien Nordrhein-Westfalen",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-20",
+      "endDate": "2026-09-01",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NW",
+      "year": 2026,
+      "name": "Herbstferien Nordrhein-Westfalen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-17",
+      "endDate": "2026-10-31",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-NW",
+      "year": 2026,
+      "name": "Weihnachtsferien Nordrhein-Westfalen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-06",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-RP",
+      "year": 2026,
+      "name": "Osterferien Rheinland-Pfalz",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-RP",
+      "year": 2026,
+      "name": "Sommerferien Rheinland-Pfalz",
+      "localName": "Sommerferien",
+      "startDate": "2026-06-29",
+      "endDate": "2026-08-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-RP",
+      "year": 2026,
+      "name": "Herbstferien Rheinland-Pfalz",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-05",
+      "endDate": "2026-10-16",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-RP",
+      "year": 2026,
+      "name": "Weihnachtsferien Rheinland-Pfalz",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-08",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SL",
+      "year": 2026,
+      "name": "Winterferien Saarland",
+      "localName": "Fastnachtsferien",
+      "startDate": "2026-02-16",
+      "endDate": "2026-02-20",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SL",
+      "year": 2026,
+      "name": "Osterferien Saarland",
+      "localName": "Osterferien",
+      "startDate": "2026-04-07",
+      "endDate": "2026-04-17",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SL",
+      "year": 2026,
+      "name": "Sommerferien Saarland",
+      "localName": "Sommerferien",
+      "startDate": "2026-06-29",
+      "endDate": "2026-08-07",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SL",
+      "year": 2026,
+      "name": "Herbstferien Saarland",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-05",
+      "endDate": "2026-10-16",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SL",
+      "year": 2026,
+      "name": "Weihnachtsferien Saarland",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-21",
+      "endDate": "2026-12-31",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SN",
+      "year": 2026,
+      "name": "Winterferien Sachsen",
+      "localName": "Winterferien",
+      "startDate": "2026-02-09",
+      "endDate": "2026-02-21",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SN",
+      "year": 2026,
+      "name": "Osterferien Sachsen",
+      "localName": "Osterferien",
+      "startDate": "2026-04-03",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SN",
+      "year": 2026,
+      "name": "Sommerferien Sachsen",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-04",
+      "endDate": "2026-08-14",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SN",
+      "year": 2026,
+      "name": "Herbstferien Sachsen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-12",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SN",
+      "year": 2026,
+      "name": "Weihnachtsferien Sachsen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-ST",
+      "year": 2026,
+      "name": "Winterferien Sachsen-Anhalt",
+      "localName": "Winterferien",
+      "startDate": "2026-01-31",
+      "endDate": "2026-02-06",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-ST",
+      "year": 2026,
+      "name": "Osterferien Sachsen-Anhalt",
+      "localName": "Osterferien",
+      "startDate": "2026-03-30",
+      "endDate": "2026-04-04",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-ST",
+      "year": 2026,
+      "name": "Sommerferien Sachsen-Anhalt",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-04",
+      "endDate": "2026-08-14",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-ST",
+      "year": 2026,
+      "name": "Herbstferien Sachsen-Anhalt",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-19",
+      "endDate": "2026-10-30",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-ST",
+      "year": 2026,
+      "name": "Weihnachtsferien Sachsen-Anhalt",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-21",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SH",
+      "year": 2026,
+      "name": "Osterferien Schleswig-Holstein",
+      "localName": "Osterferien",
+      "startDate": "2026-03-26",
+      "endDate": "2026-04-10",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SH",
+      "year": 2026,
+      "name": "Sommerferien Schleswig-Holstein",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-04",
+      "endDate": "2026-08-15",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SH",
+      "year": 2026,
+      "name": "Herbstferien Schleswig-Holstein",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-12",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-SH",
+      "year": 2026,
+      "name": "Weihnachtsferien Schleswig-Holstein",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-21",
+      "endDate": "2027-01-06",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-TH",
+      "year": 2026,
+      "name": "Winterferien Thüringen",
+      "localName": "Winterferien",
+      "startDate": "2026-02-16",
+      "endDate": "2026-02-21",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-TH",
+      "year": 2026,
+      "name": "Osterferien Thüringen",
+      "localName": "Osterferien",
+      "startDate": "2026-04-07",
+      "endDate": "2026-04-17",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-TH",
+      "year": 2026,
+      "name": "Sommerferien Thüringen",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-04",
+      "endDate": "2026-08-14",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-TH",
+      "year": 2026,
+      "name": "Herbstferien Thüringen",
+      "localName": "Herbstferien",
+      "startDate": "2026-10-12",
+      "endDate": "2026-10-24",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "DE",
+      "subdivision": "DE-TH",
+      "year": 2026,
+      "name": "Weihnachtsferien Thüringen",
+      "localName": "Weihnachtsferien",
+      "startDate": "2026-12-23",
+      "endDate": "2027-01-02",
+      "source": "kmk-ferien"
+    },
+    {
+      "country": "AT",
+      "subdivision": "AT-9",
+      "year": 2026,
+      "name": "Semesterferien Wien",
+      "localName": "Semesterferien",
+      "startDate": "2026-02-02",
+      "endDate": "2026-02-08",
+      "source": "bmbwf-at"
+    },
+    {
+      "country": "AT",
+      "subdivision": "AT-9",
+      "year": 2026,
+      "name": "Osterferien Wien",
+      "localName": "Osterferien",
+      "startDate": "2026-03-28",
+      "endDate": "2026-04-06",
+      "source": "bmbwf-at"
+    },
+    {
+      "country": "AT",
+      "subdivision": "AT-9",
+      "year": 2026,
+      "name": "Sommerferien Wien",
+      "localName": "Hauptferien",
+      "startDate": "2026-07-04",
+      "endDate": "2026-09-06",
+      "source": "bmbwf-at"
+    },
+    {
+      "country": "CH",
+      "subdivision": "CH-ZH",
+      "year": 2026,
+      "name": "Sportferien Zürich",
+      "localName": "Sportferien",
+      "startDate": "2026-02-09",
+      "endDate": "2026-02-21",
+      "source": "edk-ch"
+    },
+    {
+      "country": "CH",
+      "subdivision": "CH-ZH",
+      "year": 2026,
+      "name": "Frühlingsferien Zürich",
+      "localName": "Frühlingsferien",
+      "startDate": "2026-04-20",
+      "endDate": "2026-05-02",
+      "source": "edk-ch"
+    },
+    {
+      "country": "CH",
+      "subdivision": "CH-ZH",
+      "year": 2026,
+      "name": "Sommerferien Zürich",
+      "localName": "Sommerferien",
+      "startDate": "2026-07-13",
+      "endDate": "2026-08-15",
+      "source": "edk-ch"
+    }
+  ]
+}

@@ -1,0 +1,1709 @@
+/**
+ * @shadojus/open-holidays-calendar — Deterministic Computus & Worldwide Statutory Holiday Rules
+ * Zero-dependency pure ESM module.
+ */
+
+/**
+ * Format year, month (1-12), day (1-31) as YYYY-MM-DD.
+ * @param {number} year
+ * @param {number} month
+ * @param {number} day
+ * @returns {string}
+ */
+export function formatIsoDate(year, month, day) {
+  const y = String(year).padStart(4, '0');
+  const m = String(month).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Parse YYYY-MM-DD or Date into { year, month, day } in UTC.
+ * @param {string | Date} input
+ * @returns {{ year: number, month: number, day: number, iso: string }}
+ */
+export function parseIsoDate(input) {
+  if (input instanceof Date) {
+    if (Number.isNaN(input.getTime())) {
+      throw new RangeError('Invalid Date instance');
+    }
+    const year = input.getUTCFullYear();
+    const month = input.getUTCMonth() + 1;
+    const day = input.getUTCDate();
+    return { year, month, day, iso: formatIsoDate(year, month, day) };
+  }
+  if (typeof input !== 'string') {
+    throw new TypeError(`Expected ISO date string YYYY-MM-DD or Date, got ${typeof input}`);
+  }
+  const trimmed = input.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    throw new RangeError(`Invalid ISO date format "${input}". Expected YYYY-MM-DD.`);
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() + 1 !== month ||
+    dt.getUTCDate() !== day
+  ) {
+    throw new RangeError(`Non-existent calendar date "${input}".`);
+  }
+  return { year, month, day, iso: trimmed };
+}
+
+/**
+ * Add days to an ISO date string YYYY-MM-DD.
+ * @param {string} isoDate
+ * @param {number} offsetDays
+ * @returns {string}
+ */
+export function addCalendarDays(isoDate, offsetDays) {
+  const { year, month, day } = parseIsoDate(isoDate);
+  const dt = new Date(Date.UTC(year, month - 1, day + Math.trunc(offsetDays)));
+  return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+/**
+ * Day of week for YYYY-MM-DD: 0 = Sunday, 1 = Monday, ..., 6 = Saturday.
+ * @param {string} isoDate
+ * @returns {number}
+ */
+export function dayOfWeek(isoDate) {
+  const { year, month, day } = parseIsoDate(isoDate);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+/**
+ * Exact Meeus/Jones/Butcher Gregorian Easter Sunday calculation.
+ * Valid for all Gregorian calendar years (1583..9999).
+ * @param {number} year
+ * @returns {string} ISO date YYYY-MM-DD of Gregorian Easter Sunday
+ */
+export function gregorianEaster(year) {
+  const Y = Math.trunc(Number(year));
+  if (!Number.isInteger(Y) || Y < 1583 || Y > 9999) {
+    throw new RangeError(`Gregorian Easter requires an integer year in 1583..9999, got ${year}`);
+  }
+  const a = Y % 19;
+  const b = Math.floor(Y / 100);
+  const c = Y % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return formatIsoDate(Y, month, day);
+}
+
+/**
+ * Exact Meeus Julian Easter Sunday converted to the Gregorian calendar (Orthodox Easter).
+ * @param {number} year
+ * @returns {string} ISO date YYYY-MM-DD of Orthodox Easter Sunday on the Gregorian calendar
+ */
+export function orthodoxEaster(year) {
+  const Y = Math.trunc(Number(year));
+  if (!Number.isInteger(Y) || Y < 1583 || Y > 9999) {
+    throw new RangeError(`Orthodox Easter requires an integer year in 1583..9999, got ${year}`);
+  }
+  const a = Y % 4;
+  const b = Y % 7;
+  const c = Y % 19;
+  const d = (19 * c + 15) % 30;
+  const e = (2 * a + 4 * b - d + 34) % 7;
+  const month = Math.floor((d + e + 114) / 31);
+  const day = ((d + e + 114) % 31) + 1;
+  // Secular difference between Julian and Gregorian calendars
+  const centuryShift = Math.floor(Y / 100) - Math.floor(Y / 400) - 2;
+  const dt = new Date(Date.UTC(Y, month - 1, day + centuryShift));
+  return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
+/**
+ * Compute the nth occurrence of a weekday in a given month.
+ * @param {number} year
+ * @param {number} month 1..12
+ * @param {number} weekday 0 (Sunday) .. 6 (Saturday)
+ * @param {number} n 1..5 for 1st..5th occurrence, or -1 for last occurrence in the month
+ * @returns {string} ISO date YYYY-MM-DD
+ */
+export function nthWeekdayOfMonth(year, month, weekday, n) {
+  const Y = Math.trunc(year);
+  const M = Math.trunc(month);
+  const W = ((Math.trunc(weekday) % 7) + 7) % 7;
+  if (n > 0) {
+    const firstDow = new Date(Date.UTC(Y, M - 1, 1)).getUTCDay();
+    const offset = (W - firstDow + 7) % 7;
+    const day = 1 + offset + (n - 1) * 7;
+    const check = new Date(Date.UTC(Y, M - 1, day));
+    if (check.getUTCMonth() + 1 !== M) {
+      throw new RangeError(`No ${n}th weekday ${W} in ${Y}-${String(M).padStart(2, '0')}`);
+    }
+    return formatIsoDate(Y, M, day);
+  }
+  if (n === -1) {
+    // Last day of month M
+    const lastDayDt = new Date(Date.UTC(Y, M, 0));
+    const lastDay = lastDayDt.getUTCDate();
+    const lastDow = lastDayDt.getUTCDay();
+    const back = (lastDow - W + 7) % 7;
+    return formatIsoDate(Y, M, lastDay - back);
+  }
+  throw new RangeError(`Unsupported nth occurrence: ${n}`);
+}
+
+/**
+ * Find the strictly preceding occurrence of targetWeekday strictly before (year, month, day).
+ * E.g. Buß- und Bettag is the Wednesday strictly before November 23 (falling in Nov 16..22).
+ * Victoria Day is the Monday strictly before May 25 (falling in May 18..24).
+ * @param {number} year
+ * @param {number} month 1..12
+ * @param {number} day 1..31
+ * @param {number} targetWeekday 0..6
+ * @returns {string}
+ */
+export function weekdayBefore(year, month, day, targetWeekday) {
+  const refIso = formatIsoDate(year, month, day);
+  const refDow = dayOfWeek(refIso);
+  let delta = (refDow - targetWeekday + 7) % 7;
+  if (delta === 0) delta = 7;
+  return addCalendarDays(refIso, -delta);
+}
+
+/**
+ * Find the occurrence of targetWeekday on or after (year, month, day).
+ * E.g. Swedish/Finnish Midsummer Day is Saturday on or after June 20 (falling in Jun 20..26).
+ * @param {number} year
+ * @param {number} month 1..12
+ * @param {number} day 1..31
+ * @param {number} targetWeekday 0..6
+ * @returns {string}
+ */
+export function weekdayOnOrAfter(year, month, day, targetWeekday) {
+  const refIso = formatIsoDate(year, month, day);
+  const refDow = dayOfWeek(refIso);
+  const delta = (targetWeekday - refDow + 7) % 7;
+  return addCalendarDays(refIso, delta);
+}
+
+/**
+ * Japanese Vernal Equinox Day (Shunbun no Hi) in March.
+ * Astronomical formula established by NAOJ for 1900..2099.
+ * @param {number} year
+ * @returns {string}
+ */
+export function japaneseVernalEquinox(year) {
+  const Y = Math.trunc(year);
+  let day;
+  if (Y <= 1979) {
+    day = Math.floor(20.8357 + 0.242194 * (Y - 1980) - Math.floor((Y - 1983) / 4));
+  } else if (Y <= 2099) {
+    day = Math.floor(20.8431 + 0.242194 * (Y - 1980) - Math.floor((Y - 1980) / 4));
+  } else {
+    day = Math.floor(21.851 + 0.242194 * (Y - 1980) - Math.floor((Y - 1980) / 4));
+  }
+  return formatIsoDate(Y, 3, day);
+}
+
+/**
+ * Japanese Autumnal Equinox Day (Shūbun no Hi) in September.
+ * Astronomical formula established by NAOJ for 1900..2099.
+ * @param {number} year
+ * @returns {string}
+ */
+export function japaneseAutumnalEquinox(year) {
+  const Y = Math.trunc(year);
+  let day;
+  if (Y <= 1979) {
+    day = Math.floor(23.2588 + 0.242194 * (Y - 1980) - Math.floor((Y - 1983) / 4));
+  } else if (Y <= 2099) {
+    day = Math.floor(23.2488 + 0.242194 * (Y - 1980) - Math.floor((Y - 1980) / 4));
+  } else {
+    day = Math.floor(24.2488 + 0.242194 * (Y - 1980) - Math.floor((Y - 1980) / 4));
+  }
+  return formatIsoDate(Y, 9, day);
+}
+
+/**
+ * Country and Subdivision Registry (32 Countries).
+ */
+export const COUNTRY_CATALOG = {
+  DE: {
+    code: 'DE',
+    name: 'Germany',
+    localName: 'Deutschland',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'DE-BW': 'Baden-Württemberg',
+      'DE-BY': 'Bayern',
+      'DE-BE': 'Berlin',
+      'DE-BB': 'Brandenburg',
+      'DE-HB': 'Bremen',
+      'DE-HH': 'Hamburg',
+      'DE-HE': 'Hessen',
+      'DE-MV': 'Mecklenburg-Vorpommern',
+      'DE-NI': 'Niedersachsen',
+      'DE-NW': 'Nordrhein-Westfalen',
+      'DE-RP': 'Rheinland-Pfalz',
+      'DE-SL': 'Saarland',
+      'DE-SN': 'Sachsen',
+      'DE-ST': 'Sachsen-Anhalt',
+      'DE-SH': 'Schleswig-Holstein',
+      'DE-TH': 'Thüringen'
+    }
+  },
+  AT: {
+    code: 'AT',
+    name: 'Austria',
+    localName: 'Österreich',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'AT-1': 'Burgenland',
+      'AT-2': 'Kärnten',
+      'AT-3': 'Niederösterreich',
+      'AT-4': 'Oberösterreich',
+      'AT-5': 'Salzburg',
+      'AT-6': 'Steiermark',
+      'AT-7': 'Tirol',
+      'AT-8': 'Vorarlberg',
+      'AT-9': 'Wien'
+    }
+  },
+  CH: {
+    code: 'CH',
+    name: 'Switzerland',
+    localName: 'Schweiz / Suisse / Svizzera',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'CH-ZH': 'Zürich',
+      'CH-BE': 'Bern',
+      'CH-LU': 'Luzern',
+      'CH-UR': 'Uri',
+      'CH-SZ': 'Schwyz',
+      'CH-OW': 'Obwalden',
+      'CH-NW': 'Nidwalden',
+      'CH-GL': 'Glarus',
+      'CH-ZG': 'Zug',
+      'CH-FR': 'Fribourg',
+      'CH-SO': 'Solothurn',
+      'CH-BS': 'Basel-Stadt',
+      'CH-BL': 'Basel-Landschaft',
+      'CH-SH': 'Schaffhausen',
+      'CH-AR': 'Appenzell Ausserrhoden',
+      'CH-AI': 'Appenzell Innerrhoden',
+      'CH-SG': 'St. Gallen',
+      'CH-GR': 'Graubünden',
+      'CH-AG': 'Aargau',
+      'CH-TG': 'Thurgau',
+      'CH-TI': 'Ticino',
+      'CH-VD': 'Vaud',
+      'CH-VS': 'Valais',
+      'CH-NE': 'Neuchâtel',
+      'CH-GE': 'Genève',
+      'CH-JU': 'Jura'
+    }
+  },
+  FR: {
+    code: 'FR',
+    name: 'France',
+    localName: 'France',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'FR-57': 'Moselle (Alsace-Moselle)',
+      'FR-67': 'Bas-Rhin (Alsace-Moselle)',
+      'FR-68': 'Haut-Rhin (Alsace-Moselle)',
+      'FR-IDF': 'Île-de-France'
+    }
+  },
+  IT: {
+    code: 'IT',
+    name: 'Italy',
+    localName: 'Italia',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'IT-RM': 'Roma',
+      'IT-MI': 'Milano',
+      'IT-TO': 'Torino',
+      'IT-NA': 'Napoli',
+      'IT-BZ': 'Bolzano / Südtirol'
+    }
+  },
+  ES: {
+    code: 'ES',
+    name: 'Spain',
+    localName: 'España',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'ES-MD': 'Comunidad de Madrid',
+      'ES-CT': 'Catalunya',
+      'ES-AN': 'Andalucía',
+      'ES-PV': 'País Vasco',
+      'ES-VC': 'Comunitat Valenciana',
+      'ES-GA': 'Galicia'
+    }
+  },
+  NL: {
+    code: 'NL',
+    name: 'Netherlands',
+    localName: 'Nederland',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  BE: {
+    code: 'BE',
+    name: 'Belgium',
+    localName: 'België / Belgique',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'BE-VLG': 'Vlaanderen',
+      'BE-WAL': 'Wallonie',
+      'BE-BRU': 'Brussels-Capital Region'
+    }
+  },
+  PL: {
+    code: 'PL',
+    name: 'Poland',
+    localName: 'Polska',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  SE: {
+    code: 'SE',
+    name: 'Sweden',
+    localName: 'Sverige',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  NO: {
+    code: 'NO',
+    name: 'Norway',
+    localName: 'Norge',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  FI: {
+    code: 'FI',
+    name: 'Finland',
+    localName: 'Suomi',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  DK: {
+    code: 'DK',
+    name: 'Denmark',
+    localName: 'Danmark',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  GB: {
+    code: 'GB',
+    name: 'United Kingdom',
+    localName: 'United Kingdom',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'GB-ENG': 'England',
+      'GB-WLS': 'Wales',
+      'GB-SCT': 'Scotland',
+      'GB-NIR': 'Northern Ireland'
+    }
+  },
+  IE: {
+    code: 'IE',
+    name: 'Ireland',
+    localName: 'Éire / Ireland',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  US: {
+    code: 'US',
+    name: 'United States',
+    localName: 'United States',
+    region: 'Americas',
+    weekend: [0, 6],
+    subdivisions: {
+      'US-CA': 'California',
+      'US-NY': 'New York',
+      'US-TX': 'Texas',
+      'US-MA': 'Massachusetts',
+      'US-IL': 'Illinois',
+      'US-FL': 'Florida',
+      'US-DC': 'District of Columbia'
+    }
+  },
+  CA: {
+    code: 'CA',
+    name: 'Canada',
+    localName: 'Canada',
+    region: 'Americas',
+    weekend: [0, 6],
+    subdivisions: {
+      'CA-ON': 'Ontario',
+      'CA-QC': 'Québec',
+      'CA-BC': 'British Columbia',
+      'CA-AB': 'Alberta',
+      'CA-NS': 'Nova Scotia'
+    }
+  },
+  AU: {
+    code: 'AU',
+    name: 'Australia',
+    localName: 'Australia',
+    region: 'Oceania',
+    weekend: [0, 6],
+    subdivisions: {
+      'AU-NSW': 'New South Wales',
+      'AU-VIC': 'Victoria',
+      'AU-QLD': 'Queensland',
+      'AU-WA': 'Western Australia',
+      'AU-SA': 'South Australia',
+      'AU-TAS': 'Tasmania',
+      'AU-ACT': 'Australian Capital Territory',
+      'AU-NT': 'Northern Territory'
+    }
+  },
+  NZ: {
+    code: 'NZ',
+    name: 'New Zealand',
+    localName: 'Aotearoa / New Zealand',
+    region: 'Oceania',
+    weekend: [0, 6],
+    subdivisions: {
+      'NZ-AKL': 'Auckland',
+      'NZ-WGN': 'Wellington',
+      'NZ-CAN': 'Canterbury'
+    }
+  },
+  JP: {
+    code: 'JP',
+    name: 'Japan',
+    localName: '日本',
+    region: 'Asia',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  BR: {
+    code: 'BR',
+    name: 'Brazil',
+    localName: 'Brasil',
+    region: 'Americas',
+    weekend: [0, 6],
+    subdivisions: {
+      'BR-SP': 'São Paulo',
+      'BR-RJ': 'Rio de Janeiro'
+    }
+  },
+  MX: {
+    code: 'MX',
+    name: 'Mexico',
+    localName: 'México',
+    region: 'Americas',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  ZA: {
+    code: 'ZA',
+    name: 'South Africa',
+    localName: 'South Africa',
+    region: 'Africa',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  PT: {
+    code: 'PT',
+    name: 'Portugal',
+    localName: 'Portugal',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {
+      'PT-11': 'Lisboa',
+      'PT-13': 'Porto'
+    }
+  },
+  CZ: {
+    code: 'CZ',
+    name: 'Czechia',
+    localName: 'Česko',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  HU: {
+    code: 'HU',
+    name: 'Hungary',
+    localName: 'Magyarország',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  RO: {
+    code: 'RO',
+    name: 'Romania',
+    localName: 'România',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  GR: {
+    code: 'GR',
+    name: 'Greece',
+    localName: 'Ελλάδα',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  BG: {
+    code: 'BG',
+    name: 'Bulgaria',
+    localName: 'България',
+    region: 'Europe',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  SG: {
+    code: 'SG',
+    name: 'Singapore',
+    localName: 'Singapore',
+    region: 'Asia',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  KR: {
+    code: 'KR',
+    name: 'South Korea',
+    localName: '대한민국',
+    region: 'Asia',
+    weekend: [0, 6],
+    subdivisions: {}
+  },
+  IN: {
+    code: 'IN',
+    name: 'India',
+    localName: 'भारत / India',
+    region: 'Asia',
+    weekend: [0, 6],
+    subdivisions: {
+      'IN-MH': 'Maharashtra',
+      'IN-DL': 'Delhi',
+      'IN-KA': 'Karnataka'
+    }
+  }
+};
+
+/**
+ * Normalize country and optional subdivision code.
+ * Supports passing e.g. ("GB-ENG") or ("DE", "DE-BY") or ("DE", "BY").
+ * @param {string} countryInput
+ * @param {string | null} [subdivisionInput]
+ * @returns {{ country: string, subdivision: string | null }}
+ */
+export function normalizeLocation(countryInput, subdivisionInput = null) {
+  if (!countryInput || typeof countryInput !== 'string') {
+    throw new TypeError('Country code must be a non-empty string');
+  }
+  const raw = countryInput.trim().toUpperCase();
+  let country = raw;
+  let sub = subdivisionInput ? String(subdivisionInput).trim().toUpperCase() : null;
+
+  if (raw.includes('-') && !COUNTRY_CATALOG[raw]) {
+    const parts = raw.split('-');
+    country = parts[0];
+    if (!sub) {
+      sub = raw;
+    }
+  }
+
+  const entry = COUNTRY_CATALOG[country];
+  if (!entry) {
+    throw new RangeError(`Unsupported country code "${countryInput}". Supported: ${Object.keys(COUNTRY_CATALOG).join(', ')}`);
+  }
+
+  if (sub) {
+    if (!sub.startsWith(`${country}-`)) {
+      sub = `${country}-${sub}`;
+    }
+    if (Object.keys(entry.subdivisions).length > 0 && !entry.subdivisions[sub]) {
+      throw new RangeError(
+        `Unsupported subdivision "${sub}" for ${country}. Supported: ${Object.keys(entry.subdivisions).join(', ')}`
+      );
+    }
+  }
+
+  return { country, subdivision: sub };
+}
+
+/**
+ * Helper to create a normalized holiday record.
+ */
+function makeHoliday({
+  date,
+  name,
+  localName,
+  country,
+  subdivisions = null,
+  type = 'public',
+  rule = 'fixed'
+}) {
+  return {
+    date,
+    name,
+    localName: localName || name,
+    country,
+    subdivisions: subdivisions ? [...subdivisions] : null,
+    nationwide: !subdivisions || subdivisions.length === 0,
+    type,
+    rule
+  };
+}
+
+/**
+ * Add substitute Monday/Tuesday bank holiday rules when a fixed holiday falls on Saturday or Sunday
+ * (Used for GB, IE, CA, AU, NZ).
+ */
+function applyNextWeekdaySubstitute(holidays, country) {
+  const occupied = new Set(holidays.map((h) => h.date));
+  const additions = [];
+  for (const h of holidays) {
+    if (!h.shiftNextWeekday) continue;
+    delete h.shiftNextWeekday;
+    const dow = dayOfWeek(h.date);
+    if (dow === 0 || dow === 6) {
+      let candidate = addCalendarDays(h.date, dow === 6 ? 2 : 1);
+      while (occupied.has(candidate) || dayOfWeek(candidate) === 0 || dayOfWeek(candidate) === 6) {
+        candidate = addCalendarDays(candidate, 1);
+      }
+      occupied.add(candidate);
+      additions.push(
+        makeHoliday({
+          date: candidate,
+          name: `${h.name} (Observed)`,
+          localName: `${h.localName} (Observed)`,
+          country,
+          subdivisions: h.subdivisions,
+          type: 'public',
+          rule: `${h.rule} (weekend substitute)`
+        })
+      );
+    }
+  }
+  for (const h of holidays) {
+    delete h.shiftNextWeekday;
+  }
+  return [...holidays, ...additions];
+}
+
+/**
+ * Generate all statutory holidays for a country and year (before subdivision filtering).
+ * @param {string} country
+ * @param {number} year
+ * @returns {Array<object>}
+ */
+export function generateCountryHolidays(country, year) {
+  const Y = Math.trunc(Number(year));
+  if (!Number.isInteger(Y) || Y < 1900 || Y > 2199) {
+    throw new RangeError(`Year must be an integer between 1900 and 2199, got ${year}`);
+  }
+  const easter = gregorianEaster(Y);
+  const orthoEaster = orthodoxEaster(Y);
+  const list = [];
+
+  const fixed = (m, d, name, localName, subdivisions = null, extra = {}) => {
+    const item = makeHoliday({
+      date: formatIsoDate(Y, m, d),
+      name,
+      localName,
+      country,
+      subdivisions,
+      type: extra.type || 'public',
+      rule: extra.rule || `fixed:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+    });
+    if (extra.shiftNextWeekday) item.shiftNextWeekday = true;
+    list.push(item);
+  };
+
+  const easterOffset = (offset, name, localName, subdivisions = null, ortho = false) => {
+    const base = ortho ? orthoEaster : easter;
+    const prefix = ortho ? 'orthodox_easter' : 'easter';
+    const sign = offset >= 0 ? `+${offset}` : `${offset}`;
+    list.push(
+      makeHoliday({
+        date: addCalendarDays(base, offset),
+        name,
+        localName,
+        country,
+        subdivisions,
+        type: 'public',
+        rule: offset === 0 ? prefix : `${prefix}${sign}`
+      })
+    );
+  };
+
+  const nthDow = (m, dow, n, name, localName, subdivisions = null) => {
+    const dowNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const nLabel = n === -1 ? 'last' : `${n}th`;
+    list.push(
+      makeHoliday({
+        date: nthWeekdayOfMonth(Y, m, dow, n),
+        name,
+        localName,
+        country,
+        subdivisions,
+        type: 'public',
+        rule: `nth_weekday:${m}:${nLabel}_${dowNames[dow]}`
+      })
+    );
+  };
+
+  switch (country) {
+    case 'DE': {
+      // 9 Nationwide German Public Holidays
+      fixed(1, 1, "New Year's Day", 'Neujahr');
+      easterOffset(-2, 'Good Friday', 'Karfreitag');
+      easterOffset(1, 'Easter Monday', 'Ostermontag');
+      fixed(5, 1, 'Labour Day', 'Tag der Arbeit');
+      easterOffset(39, 'Ascension Day', 'Christi Himmelfahrt');
+      easterOffset(50, 'Whit Monday', 'Pfingstmontag');
+      fixed(10, 3, 'German Unity Day', 'Tag der Deutschen Einheit');
+      fixed(12, 25, 'Christmas Day', '1. Weihnachtstag');
+      fixed(12, 26, 'Second Day of Christmas', '2. Weihnachtstag');
+
+      // Subdivision-level German statutory holidays across all 16 Bundesländer
+      fixed(1, 6, 'Epiphany', 'Heilige Drei Könige', ['DE-BW', 'DE-BY', 'DE-ST']);
+      const frauentagStates = Y >= 2023 ? ['DE-BE', 'DE-MV'] : Y >= 2019 ? ['DE-BE'] : [];
+      if (frauentagStates.length > 0) {
+        fixed(3, 8, "International Women's Day", 'Internationaler Frauentag', frauentagStates);
+      }
+      easterOffset(0, 'Easter Sunday', 'Ostersonntag', ['DE-BB']);
+      easterOffset(49, 'Whit Sunday', 'Pfingstsonntag', ['DE-BB']);
+      easterOffset(60, 'Corpus Christi', 'Fronleichnam', [
+        'DE-BW',
+        'DE-BY',
+        'DE-HE',
+        'DE-NW',
+        'DE-RP',
+        'DE-SL'
+      ]);
+      fixed(8, 15, 'Assumption Day', 'Mariä Himmelfahrt', ['DE-BY', 'DE-SL']);
+      if (Y >= 2019) {
+        fixed(9, 20, "World Children's Day", 'Weltkindertag', ['DE-TH']);
+      }
+      // Reformationstag: Nationwide in 2017 (500th anniversary), regional otherwise
+      if (Y === 2017) {
+        fixed(10, 31, 'Reformation Day', 'Reformationstag', null);
+      } else {
+        const refStates =
+          Y >= 2018
+            ? ['DE-BB', 'DE-HB', 'DE-HH', 'DE-MV', 'DE-NI', 'DE-SN', 'DE-ST', 'DE-SH', 'DE-TH']
+            : ['DE-BB', 'DE-MV', 'DE-SN', 'DE-ST', 'DE-TH'];
+        fixed(10, 31, 'Reformation Day', 'Reformationstag', refStates);
+      }
+      fixed(11, 1, "All Saints' Day", 'Allerheiligen', [
+        'DE-BW',
+        'DE-BY',
+        'DE-NW',
+        'DE-RP',
+        'DE-SL'
+      ]);
+      // Buß- und Bettag: Wednesday strictly before Nov 23 (Nov 16..22) in Sachsen (DE-SN)
+      list.push(
+        makeHoliday({
+          date: weekdayBefore(Y, 11, 23, 3),
+          name: 'Repentance and Prayer Day',
+          localName: 'Buß- und Bettag',
+          country: 'DE',
+          subdivisions: ['DE-SN'],
+          type: 'public',
+          rule: 'wednesday_before:11-23'
+        })
+      );
+      break;
+    }
+
+    case 'AT': {
+      // 13 Nationwide Austrian Public Holidays
+      fixed(1, 1, "New Year's Day", 'Neujahr');
+      fixed(1, 6, 'Epiphany', 'Heilige Drei Könige');
+      easterOffset(1, 'Easter Monday', 'Ostermontag');
+      fixed(5, 1, 'National Holiday / Labour Day', 'Staatsfeiertag');
+      easterOffset(39, 'Ascension Day', 'Christi Himmelfahrt');
+      easterOffset(50, 'Whit Monday', 'Pfingstmontag');
+      easterOffset(60, 'Corpus Christi', 'Fronleichnam');
+      fixed(8, 15, 'Assumption Day', 'Mariä Himmelfahrt');
+      fixed(10, 26, 'Austrian National Day', 'Nationalfeiertag');
+      fixed(11, 1, "All Saints' Day", 'Allerheiligen');
+      fixed(12, 8, 'Immaculate Conception', 'Mariä Empfängnis');
+      fixed(12, 25, 'Christmas Day', 'Christtag');
+      fixed(12, 26, "St. Stephen's Day", 'Stefanitag');
+
+      // Austrian State Holidays (Landesfeiertage across AT-1..AT-9)
+      fixed(3, 19, "St. Joseph's Day", 'Josefstag', ['AT-2', 'AT-6', 'AT-7', 'AT-8']);
+      fixed(5, 4, "St. Florian's Day", 'Florianitag', ['AT-4']);
+      fixed(9, 24, "St. Rupert's Day", 'Rupertitag', ['AT-5']);
+      fixed(10, 10, 'Carinthian Plebiscite Day', 'Tag der Volksabstimmung', ['AT-2']);
+      fixed(11, 11, "St. Martin's Day", 'Martinstag', ['AT-1']);
+      fixed(11, 15, "St. Leopold's Day", 'Leopolditag', ['AT-3', 'AT-9']);
+      break;
+    }
+
+    case 'CH': {
+      // Nationwide Swiss Holidays
+      fixed(1, 1, "New Year's Day", 'Neujahr');
+      easterOffset(39, 'Ascension Day', 'Auffahrt');
+      fixed(8, 1, 'Swiss National Day', 'Bundesfeiertag');
+      fixed(12, 25, 'Christmas Day', 'Weihnachtstag');
+
+      // Cantonal Holidays across Swiss Cantons
+      fixed(1, 2, "St. Berchtold's Day", 'Berchtoldstag', [
+        'CH-ZH', 'CH-BE', 'CH-LU', 'CH-OW', 'CH-GL', 'CH-ZG', 'CH-FR',
+        'CH-SO', 'CH-SH', 'CH-AG', 'CH-TG', 'CH-VD', 'CH-NE', 'CH-JU'
+      ]);
+      fixed(1, 6, 'Epiphany', 'Heilige Drei Könige', ['CH-UR', 'CH-SZ', 'CH-GR', 'CH-TI']);
+      fixed(3, 19, "St. Joseph's Day", 'Josefstag', [
+        'CH-LU', 'CH-UR', 'CH-SZ', 'CH-NW', 'CH-ZG', 'CH-GR', 'CH-TI', 'CH-VS'
+      ]);
+      easterOffset(-2, 'Good Friday', 'Karfreitag', [
+        'CH-ZH', 'CH-BE', 'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-GL',
+        'CH-ZG', 'CH-FR', 'CH-SO', 'CH-BS', 'CH-BL', 'CH-SH', 'CH-AR', 'CH-AI',
+        'CH-SG', 'CH-GR', 'CH-AG', 'CH-TG', 'CH-VD', 'CH-NE', 'CH-GE', 'CH-JU'
+      ]);
+      easterOffset(1, 'Easter Monday', 'Ostermontag', [
+        'CH-ZH', 'CH-BE', 'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-GL',
+        'CH-ZG', 'CH-FR', 'CH-BS', 'CH-BL', 'CH-SH', 'CH-AR', 'CH-AI', 'CH-SG',
+        'CH-GR', 'CH-AG', 'CH-TG', 'CH-TI', 'CH-VD', 'CH-GE', 'CH-JU'
+      ]);
+      fixed(5, 1, 'Labour Day', 'Tag der Arbeit', [
+        'CH-ZH', 'CH-BS', 'CH-BL', 'CH-SH', 'CH-AG', 'CH-TG', 'CH-TI', 'CH-NE', 'CH-JU'
+      ]);
+      easterOffset(50, 'Whit Monday', 'Pfingstmontag', [
+        'CH-ZH', 'CH-BE', 'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-GL',
+        'CH-ZG', 'CH-FR', 'CH-BS', 'CH-BL', 'CH-SH', 'CH-AR', 'CH-AI', 'CH-SG',
+        'CH-GR', 'CH-AG', 'CH-TG', 'CH-TI', 'CH-VD', 'CH-GE', 'CH-JU'
+      ]);
+      easterOffset(60, 'Corpus Christi', 'Fronleichnam', [
+        'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-ZG', 'CH-FR',
+        'CH-SO', 'CH-AI', 'CH-AG', 'CH-TI', 'CH-VS', 'CH-JU'
+      ]);
+      fixed(8, 15, 'Assumption Day', 'Mariä Himmelfahrt', [
+        'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-ZG', 'CH-FR',
+        'CH-SO', 'CH-AI', 'CH-AG', 'CH-TI', 'CH-VS', 'CH-JU'
+      ]);
+      // Jeûne genevois: Thursday after 1st Sunday of September (CH-GE)
+      const firstSunSep = nthWeekdayOfMonth(Y, 9, 0, 1);
+      list.push(
+        makeHoliday({
+          date: addCalendarDays(firstSunSep, 4),
+          name: 'Genevan Fast',
+          localName: 'Jeûne genevois',
+          country: 'CH',
+          subdivisions: ['CH-GE'],
+          type: 'public',
+          rule: 'first_sunday_sep+4'
+        })
+      );
+      // Lundi du Jeûne fédéral: Monday after 3rd Sunday of September (CH-VD)
+      const thirdSunSep = nthWeekdayOfMonth(Y, 9, 0, 3);
+      list.push(
+        makeHoliday({
+          date: addCalendarDays(thirdSunSep, 1),
+          name: 'Monday of the Federal Fast',
+          localName: 'Lundi du Jeûne fédéral',
+          country: 'CH',
+          subdivisions: ['CH-VD'],
+          type: 'public',
+          rule: 'third_sunday_sep+1'
+        })
+      );
+      fixed(11, 1, "All Saints' Day", 'Allerheiligen', [
+        'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-GL', 'CH-ZG',
+        'CH-FR', 'CH-SO', 'CH-AI', 'CH-SG', 'CH-AG', 'CH-TI', 'CH-VS', 'CH-JU'
+      ]);
+      fixed(12, 8, 'Immaculate Conception', 'Mariä Empfängnis', [
+        'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-ZG', 'CH-FR',
+        'CH-AI', 'CH-AG', 'CH-TI', 'CH-VS'
+      ]);
+      fixed(12, 26, "St. Stephen's Day", 'Stephanstag', [
+        'CH-ZH', 'CH-BE', 'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-GL',
+        'CH-ZG', 'CH-FR', 'CH-SO', 'CH-BS', 'CH-BL', 'CH-SH', 'CH-AR', 'CH-AI',
+        'CH-SG', 'CH-GR', 'CH-AG', 'CH-TG', 'CH-TI', 'CH-NE'
+      ]);
+      fixed(12, 31, 'Restoration of the Republic', 'Restauration de la République', ['CH-GE']);
+      break;
+    }
+
+    case 'FR': {
+      fixed(1, 1, "New Year's Day", "Jour de l'An");
+      easterOffset(-2, 'Good Friday', 'Vendredi Saint', ['FR-57', 'FR-67', 'FR-68']);
+      easterOffset(1, 'Easter Monday', 'Lundi de Pâques');
+      fixed(5, 1, 'Labour Day', 'Fête du Travail');
+      fixed(5, 8, 'Victory in Europe Day', 'Victoire 1945');
+      easterOffset(39, 'Ascension Day', 'Ascension');
+      easterOffset(50, 'Whit Monday', 'Lundi de Pentecôte');
+      fixed(7, 14, 'Bastille Day', 'Fête Nationale');
+      fixed(8, 15, 'Assumption Day', 'Assomption');
+      fixed(11, 1, "All Saints' Day", 'Toussaint');
+      fixed(11, 11, 'Armistice Day', 'Armistice 1918');
+      fixed(12, 25, 'Christmas Day', 'Noël');
+      fixed(12, 26, "St. Stephen's Day", 'Saint-Étienne', ['FR-57', 'FR-67', 'FR-68']);
+      break;
+    }
+
+    case 'IT': {
+      fixed(1, 1, "New Year's Day", 'Capodanno');
+      fixed(1, 6, 'Epiphany', 'Epifania');
+      easterOffset(1, 'Easter Monday', "Lunedì dell'Angelo");
+      fixed(4, 25, 'Liberation Day', 'Festa della Liberazione');
+      fixed(5, 1, 'Labour Day', 'Festa dei Lavoratori');
+      easterOffset(50, 'Whit Monday', 'Lunedì di Pentecoste', ['IT-BZ']);
+      fixed(6, 2, 'Republic Day', 'Festa della Repubblica');
+      fixed(6, 24, 'St. John the Baptist', 'San Giovanni Battista', ['IT-TO']);
+      fixed(6, 29, 'Sts. Peter and Paul', 'Santi Pietro e Paolo', ['IT-RM']);
+      fixed(8, 15, 'Assumption Day', 'Ferragosto');
+      fixed(9, 19, 'St. Januarius', 'San Gennaro', ['IT-NA']);
+      fixed(11, 1, "All Saints' Day", 'Tutti i Santi');
+      fixed(12, 7, 'St. Ambrose', "Sant'Ambrogio", ['IT-MI']);
+      fixed(12, 8, 'Immaculate Conception', 'Immacolata Concezione');
+      fixed(12, 25, 'Christmas Day', 'Natale');
+      fixed(12, 26, "St. Stephen's Day", 'Santo Stefano');
+      break;
+    }
+
+    case 'ES': {
+      fixed(1, 1, "New Year's Day", 'Año Nuevo');
+      fixed(1, 6, 'Epiphany', 'Epifanía del Señor');
+      fixed(2, 28, 'Andalusia Day', 'Día de Andalucía', ['ES-AN']);
+      fixed(3, 19, "St. Joseph's Day", 'San José', ['ES-VC']);
+      easterOffset(-3, 'Maundy Thursday', 'Jueves Santo', ['ES-MD', 'ES-AN', 'ES-PV', 'ES-GA']);
+      easterOffset(-2, 'Good Friday', 'Viernes Santo');
+      easterOffset(1, 'Easter Monday', 'Lunes de Pascua', ['ES-CT', 'ES-PV', 'ES-VC']);
+      fixed(5, 1, 'Labour Day', 'Fiesta del Trabajo');
+      fixed(5, 2, 'Community of Madrid Day', 'Fiesta de la Comunidad de Madrid', ['ES-MD']);
+      fixed(6, 24, "St. John's Day", 'Sant Joan', ['ES-CT', 'ES-VC', 'ES-GA']);
+      fixed(7, 25, 'St. James / National Day of Galicia', 'Santiago Apóstol', ['ES-GA', 'ES-MD', 'ES-PV']);
+      fixed(8, 15, 'Assumption Day', 'Asunción de la Virgen');
+      fixed(9, 11, 'National Day of Catalonia', 'Diada Nacional de Catalunya', ['ES-CT']);
+      fixed(10, 9, 'Day of the Valencian Community', 'Dia de la Comunitat Valenciana', ['ES-VC']);
+      fixed(10, 12, 'National Day of Spain', 'Fiesta Nacional de España');
+      fixed(11, 1, "All Saints' Day", 'Todos los Santos');
+      fixed(12, 6, 'Spanish Constitution Day', 'Día de la Constitución Española');
+      fixed(12, 8, 'Immaculate Conception', 'Inmaculada Concepción');
+      fixed(12, 25, 'Christmas Day', 'Natividad del Señor');
+      fixed(12, 26, "St. Stephen's Day", 'Sant Esteve', ['ES-CT']);
+      break;
+    }
+
+    case 'NL': {
+      fixed(1, 1, "New Year's Day", 'Nieuwjaarsdag');
+      easterOffset(-2, 'Good Friday', 'Goede Vrijdag');
+      easterOffset(0, 'Easter Sunday', 'Eerste Paasdag');
+      easterOffset(1, 'Easter Monday', 'Tweede Paasdag');
+      // King's Day: April 27, shifted to April 26 if April 27 is Sunday
+      const apr27Dow = dayOfWeek(formatIsoDate(Y, 4, 27));
+      const kingsDay = apr27Dow === 0 ? 26 : 27;
+      fixed(4, kingsDay, "King's Day", 'Koningsdag', null, { rule: 'fixed:04-27 (Sun->04-26)' });
+      fixed(5, 5, 'Liberation Day', 'Bevrijdingsdag');
+      easterOffset(39, 'Ascension Day', 'Hemelvaartsdag');
+      easterOffset(49, 'Whit Sunday', 'Eerste Pinksterdag');
+      easterOffset(50, 'Whit Monday', 'Tweede Pinksterdag');
+      fixed(12, 25, 'Christmas Day', 'Eerste Kerstdag');
+      fixed(12, 26, 'Second Day of Christmas', 'Tweede Kerstdag');
+      break;
+    }
+
+    case 'BE': {
+      fixed(1, 1, "New Year's Day", 'Nieuwjaar / Nouvel An');
+      easterOffset(1, 'Easter Monday', 'Paasmaandag / Lundi de Pâques');
+      fixed(5, 1, 'Labour Day', 'Dag van de Arbeid / Fête du Travail');
+      easterOffset(39, 'Ascension Day', 'O.L.H. Hemelvaart / Ascension');
+      easterOffset(50, 'Whit Monday', 'Pinkstermaandag / Lundi de Pentecôte');
+      fixed(7, 11, 'Day of the Flemish Community', 'Feestdag van de Vlaamse Gemeenschap', ['BE-VLG']);
+      fixed(7, 21, 'Belgian National Day', 'Nationale feestdag / Fête nationale');
+      fixed(8, 15, 'Assumption Day', 'O.L.V. Hemelvaart / Assomption');
+      fixed(9, 27, 'French Community Holiday', 'Fête de la Communauté française', ['BE-WAL']);
+      fixed(11, 1, "All Saints' Day", 'Allerheiligen / Toussaint');
+      fixed(11, 11, 'Armistice Day', 'Wapenstilstand / Armistice');
+      fixed(12, 25, 'Christmas Day', 'Kerstmis / Noël');
+      break;
+    }
+
+    case 'PL': {
+      fixed(1, 1, "New Year's Day", 'Nowy Rok');
+      fixed(1, 6, 'Epiphany', 'Święto Trzech Króli');
+      easterOffset(0, 'Easter Sunday', 'Pierwszy dzień Wielkiej Nocy');
+      easterOffset(1, 'Easter Monday', 'Drugi dzień Wielkiej Nocy');
+      fixed(5, 1, 'Labour Day', 'Święto Państwowe');
+      fixed(5, 3, 'Constitution Day', 'Święto Narodowe Trzeciego Maja');
+      easterOffset(49, 'Pentecost Sunday', 'Pierwszy dzień Zielonych Świątek');
+      easterOffset(60, 'Corpus Christi', 'Dzień Bożego Ciała');
+      fixed(8, 15, 'Assumption of the Blessed Virgin Mary', 'Wniebowzięcie Najświętszej Maryi Panny');
+      fixed(11, 1, "All Saints' Day", 'Wszystkich Świętych');
+      fixed(11, 11, 'National Independence Day', 'Narodowe Święto Niepodległości');
+      if (Y >= 2025) {
+        fixed(12, 24, 'Christmas Eve', 'Wigilia Bożego Narodzenia');
+      }
+      fixed(12, 25, 'Christmas Day', 'Pierwszy dzień Bożego Narodzenia');
+      fixed(12, 26, 'Second Day of Christmas', 'Drugi dzień Bożego Narodzenia');
+      break;
+    }
+
+    case 'SE': {
+      fixed(1, 1, "New Year's Day", 'Nyårsdagen');
+      fixed(1, 6, 'Epiphany', 'Trettondedag jul');
+      easterOffset(-2, 'Good Friday', 'Långfredagen');
+      easterOffset(0, 'Easter Sunday', 'Påskdagen');
+      easterOffset(1, 'Easter Monday', 'Annandag påsk');
+      fixed(5, 1, 'May Day', 'Första maj');
+      easterOffset(39, 'Ascension Day', 'Kristi himmelsfärdsdag');
+      easterOffset(49, 'Pentecost Sunday', 'Pingstdagen');
+      fixed(6, 6, 'National Day of Sweden', 'Sveriges nationaldag');
+      // Midsummer Eve & Midsummer Day (Friday & Saturday in Jun 19..26)
+      const midsummerDay = weekdayOnOrAfter(Y, 6, 20, 6);
+      list.push(
+        makeHoliday({
+          date: addCalendarDays(midsummerDay, -1),
+          name: 'Midsummer Eve',
+          localName: 'Midsommarafton',
+          country: 'SE',
+          type: 'public',
+          rule: 'friday_between:06-19..06-25'
+        })
+      );
+      list.push(
+        makeHoliday({
+          date: midsummerDay,
+          name: 'Midsummer Day',
+          localName: 'Midsommardagen',
+          country: 'SE',
+          type: 'public',
+          rule: 'saturday_between:06-20..06-26'
+        })
+      );
+      // All Saints' Day: Saturday between Oct 31 and Nov 6
+      list.push(
+        makeHoliday({
+          date: weekdayOnOrAfter(Y, 10, 31, 6),
+          name: "All Saints' Day",
+          localName: 'Alla helgons dag',
+          country: 'SE',
+          type: 'public',
+          rule: 'saturday_between:10-31..11-06'
+        })
+      );
+      fixed(12, 24, 'Christmas Eve', 'Julafton');
+      fixed(12, 25, 'Christmas Day', 'Juldagen');
+      fixed(12, 26, 'Second Day of Christmas', 'Annandag jul');
+      fixed(12, 31, "New Year's Eve", 'Nyårsafton');
+      break;
+    }
+
+    case 'NO': {
+      fixed(1, 1, "New Year's Day", 'Første nyttårsdag');
+      easterOffset(-3, 'Maundy Thursday', 'Skjærtorsdag');
+      easterOffset(-2, 'Good Friday', 'Langfredag');
+      easterOffset(0, 'Easter Sunday', 'Første påskedag');
+      easterOffset(1, 'Easter Monday', 'Andre påskedag');
+      fixed(5, 1, 'Labour Day', 'Arbeidernes dag');
+      fixed(5, 17, 'Constitution Day', 'Grunnlovsdagen');
+      easterOffset(39, 'Ascension Day', 'Kristi himmelfartsdag');
+      easterOffset(49, 'Whit Sunday', 'Første pinsedag');
+      easterOffset(50, 'Whit Monday', 'Andre pinsedag');
+      fixed(12, 25, 'Christmas Day', 'Første juledag');
+      fixed(12, 26, "St. Stephen's Day", 'Andre juledag');
+      break;
+    }
+
+    case 'FI': {
+      fixed(1, 1, "New Year's Day", 'Uudenvuodenpäivä');
+      fixed(1, 6, 'Epiphany', 'Loppiainen');
+      easterOffset(-2, 'Good Friday', 'Pitkäperjantai');
+      easterOffset(0, 'Easter Sunday', 'Pääsiäispäivä');
+      easterOffset(1, 'Easter Monday', 'Toinen pääsiäispäivä');
+      fixed(5, 1, 'May Day', 'Vappu');
+      easterOffset(39, 'Ascension Day', 'Helatorstai');
+      easterOffset(49, 'Pentecost', 'Helluntaipäivä');
+      const fiMidsummerDay = weekdayOnOrAfter(Y, 6, 20, 6);
+      list.push(
+        makeHoliday({
+          date: addCalendarDays(fiMidsummerDay, -1),
+          name: 'Midsummer Eve',
+          localName: 'Juhannusaatto',
+          country: 'FI',
+          type: 'public',
+          rule: 'friday_between:06-19..06-25'
+        })
+      );
+      list.push(
+        makeHoliday({
+          date: fiMidsummerDay,
+          name: 'Midsummer Day',
+          localName: 'Juhannuspäivä',
+          country: 'FI',
+          type: 'public',
+          rule: 'saturday_between:06-20..06-26'
+        })
+      );
+      list.push(
+        makeHoliday({
+          date: weekdayOnOrAfter(Y, 10, 31, 6),
+          name: "All Saints' Day",
+          localName: 'Pyhäinpäivä',
+          country: 'FI',
+          type: 'public',
+          rule: 'saturday_between:10-31..11-06'
+        })
+      );
+      fixed(12, 6, 'Independence Day', 'Itsenäisyyspäivä');
+      fixed(12, 24, 'Christmas Eve', 'Jouluaatto');
+      fixed(12, 25, 'Christmas Day', 'Joulupäivä');
+      fixed(12, 26, "St. Stephen's Day", 'Tapaninpäivä');
+      break;
+    }
+
+    case 'DK': {
+      fixed(1, 1, "New Year's Day", 'Nytårsdag');
+      easterOffset(-3, 'Maundy Thursday', 'Skærtorsdag');
+      easterOffset(-2, 'Good Friday', 'Langfredag');
+      easterOffset(0, 'Easter Sunday', 'Påskedag');
+      easterOffset(1, 'Easter Monday', '2. påskedag');
+      if (Y <= 2023) {
+        easterOffset(26, 'General Prayer Day', 'Store bededag');
+      }
+      easterOffset(39, 'Ascension Day', 'Kristi himmelfartsdag');
+      easterOffset(49, 'Whit Sunday', 'Pinsedag');
+      easterOffset(50, 'Whit Monday', '2. pinsedag');
+      fixed(6, 5, 'Constitution Day', 'Grundlovsdag');
+      fixed(12, 25, 'Christmas Day', 'Juledag');
+      fixed(12, 26, 'Second Day of Christmas', '2. juledag');
+      break;
+    }
+
+    case 'GB': {
+      fixed(1, 1, "New Year's Day", "New Year's Day", null, { shiftNextWeekday: true });
+      fixed(1, 2, '2nd January', '2nd January', ['GB-SCT'], { shiftNextWeekday: true });
+      fixed(3, 17, "St. Patrick's Day", "St. Patrick's Day", ['GB-NIR'], { shiftNextWeekday: true });
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      easterOffset(1, 'Easter Monday', 'Easter Monday', ['GB-ENG', 'GB-WLS', 'GB-NIR']);
+      nthDow(5, 1, 1, 'Early May Bank Holiday', 'Early May Bank Holiday');
+      nthDow(5, 1, -1, 'Spring Bank Holiday', 'Spring Bank Holiday');
+      fixed(7, 12, 'Battle of the Boyne (Orangemen’s Day)', 'Battle of the Boyne', ['GB-NIR'], {
+        shiftNextWeekday: true
+      });
+      nthDow(8, 1, 1, 'Summer Bank Holiday (Scotland)', 'Summer Bank Holiday', ['GB-SCT']);
+      nthDow(8, 1, -1, 'Summer Bank Holiday', 'Summer Bank Holiday', [
+        'GB-ENG',
+        'GB-WLS',
+        'GB-NIR'
+      ]);
+      fixed(11, 30, "St. Andrew's Day", "St. Andrew's Day", ['GB-SCT'], { shiftNextWeekday: true });
+      fixed(12, 25, 'Christmas Day', 'Christmas Day', null, { shiftNextWeekday: true });
+      fixed(12, 26, 'Boxing Day', 'Boxing Day', null, { shiftNextWeekday: true });
+      return applyNextWeekdaySubstitute(list, 'GB');
+    }
+
+    case 'IE': {
+      fixed(1, 1, "New Year's Day", 'Lá Caille', null, { shiftNextWeekday: true });
+      if (Y >= 2023) {
+        const feb1Dow = dayOfWeek(formatIsoDate(Y, 2, 1));
+        if (feb1Dow === 5) {
+          fixed(2, 1, "St. Brigid's Day", 'Lá Fhéile Bríde');
+        } else {
+          nthDow(2, 1, 1, "St. Brigid's Day", 'Lá Fhéile Bríde');
+        }
+      }
+      fixed(3, 17, "St. Patrick's Day", 'Lá Fhéile Pádraig', null, { shiftNextWeekday: true });
+      easterOffset(1, 'Easter Monday', 'Luan Cásca');
+      nthDow(5, 1, 1, 'May Bank Holiday', 'Lá Bealtaine');
+      nthDow(6, 1, 1, 'June Bank Holiday', 'Lá Saoire i mí an Mheithimh');
+      nthDow(8, 1, 1, 'August Bank Holiday', 'Lá Saoire i mí Lúnasa');
+      nthDow(10, 1, -1, 'October Bank Holiday', 'Lá Saoire i mí Dheireadh Fómhair');
+      fixed(12, 25, 'Christmas Day', 'Lá Nollag', null, { shiftNextWeekday: true });
+      fixed(12, 26, "St. Stephen's Day", 'Lá Fhéile Stiofáin', null, { shiftNextWeekday: true });
+      return applyNextWeekdaySubstitute(list, 'IE');
+    }
+
+    case 'US': {
+      // U.S. Federal Holidays (5 U.S.C. § 6103) with Saturday->Friday / Sunday->Monday observance
+      const addUsFederal = (m, d, name, subs = null) => {
+        const iso = formatIsoDate(Y, m, d);
+        fixed(m, d, name, name, subs);
+        const dow = dayOfWeek(iso);
+        if (dow === 6) {
+          list.push(
+            makeHoliday({
+              date: addCalendarDays(iso, -1),
+              name: `${name} (Observed)`,
+              localName: `${name} (Observed)`,
+              country: 'US',
+              subdivisions: subs,
+              type: 'public',
+              rule: `observed_fri:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+            })
+          );
+        } else if (dow === 0) {
+          list.push(
+            makeHoliday({
+              date: addCalendarDays(iso, 1),
+              name: `${name} (Observed)`,
+              localName: `${name} (Observed)`,
+              country: 'US',
+              subdivisions: subs,
+              type: 'public',
+              rule: `observed_mon:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+            })
+          );
+        }
+      };
+
+      addUsFederal(1, 1, "New Year's Day");
+      nthDow(1, 1, 3, 'Martin Luther King Jr. Day', 'Martin Luther King Jr. Day');
+      nthDow(2, 1, 3, "Washington's Birthday (Presidents' Day)", "Presidents' Day");
+      fixed(3, 31, 'Cesar Chavez Day', 'Cesar Chavez Day', ['US-CA']);
+      nthDow(4, 1, 3, "Patriots' Day", "Patriots' Day", ['US-MA']);
+      fixed(4, 16, 'Emancipation Day', 'Emancipation Day', ['US-DC']);
+      nthDow(5, 1, -1, 'Memorial Day', 'Memorial Day');
+      if (Y >= 2021) {
+        addUsFederal(6, 19, 'Juneteenth National Independence Day');
+      }
+      addUsFederal(7, 4, 'Independence Day');
+      nthDow(9, 1, 1, 'Labor Day', 'Labor Day');
+      nthDow(10, 1, 2, 'Columbus Day / Indigenous Peoples’ Day', 'Columbus Day');
+      addUsFederal(11, 11, 'Veterans Day');
+      const thanksgiving = nthWeekdayOfMonth(Y, 11, 4, 4);
+      list.push(
+        makeHoliday({
+          date: thanksgiving,
+          name: 'Thanksgiving Day',
+          localName: 'Thanksgiving Day',
+          country: 'US',
+          type: 'public',
+          rule: 'nth_weekday:11:4th_Thu'
+        })
+      );
+      list.push(
+        makeHoliday({
+          date: addCalendarDays(thanksgiving, 1),
+          name: 'Day after Thanksgiving',
+          localName: 'Day after Thanksgiving',
+          country: 'US',
+          subdivisions: ['US-CA', 'US-TX', 'US-FL', 'US-IL'],
+          type: 'public',
+          rule: 'nth_weekday:11:4th_Thu+1'
+        })
+      );
+      addUsFederal(12, 25, 'Christmas Day');
+      break;
+    }
+
+    case 'CA': {
+      fixed(1, 1, "New Year's Day", "New Year's Day / Jour de l'An", null, { shiftNextWeekday: true });
+      nthDow(2, 1, 3, 'Family Day', 'Family Day', ['CA-ON', 'CA-BC', 'CA-AB', 'CA-NS']);
+      easterOffset(-2, 'Good Friday', 'Good Friday / Vendredi saint');
+      easterOffset(1, 'Easter Monday', 'Easter Monday / Lundi de Pâques', ['CA-QC']);
+      // Victoria Day: Monday before May 25
+      list.push(
+        makeHoliday({
+          date: weekdayBefore(Y, 5, 25, 1),
+          name: 'Victoria Day',
+          localName: 'Victoria Day / Journée nationale des patriotes',
+          country: 'CA',
+          type: 'public',
+          rule: 'monday_before:05-25'
+        })
+      );
+      fixed(6, 24, 'Saint-Jean-Baptiste Day', 'Fête nationale du Québec', ['CA-QC'], {
+        shiftNextWeekday: true
+      });
+      fixed(7, 1, 'Canada Day', 'Canada Day / Fête du Canada', null, { shiftNextWeekday: true });
+      nthDow(8, 1, 1, 'Civic Holiday', 'Civic Holiday', ['CA-ON', 'CA-BC', 'CA-AB', 'CA-NS']);
+      nthDow(9, 1, 1, 'Labour Day', 'Labour Day / Fête du Travail');
+      if (Y >= 2021) {
+        fixed(
+          9,
+          30,
+          'National Day for Truth and Reconciliation',
+          'Journée nationale de la vérité et de la réconciliation',
+          null,
+          { shiftNextWeekday: true }
+        );
+      }
+      nthDow(10, 1, 2, 'Thanksgiving Day', "Thanksgiving / Action de grâce");
+      fixed(11, 11, 'Remembrance Day', 'Remembrance Day / Jour du Souvenir', ['CA-BC', 'CA-AB', 'CA-NS'], {
+        shiftNextWeekday: true
+      });
+      fixed(12, 25, 'Christmas Day', 'Christmas Day / Noël', null, { shiftNextWeekday: true });
+      fixed(12, 26, 'Boxing Day', 'Boxing Day / Lendemain de Noël', ['CA-ON'], {
+        shiftNextWeekday: true
+      });
+      return applyNextWeekdaySubstitute(list, 'CA');
+    }
+
+    case 'AU': {
+      fixed(1, 1, "New Year's Day", "New Year's Day", null, { shiftNextWeekday: true });
+      fixed(1, 26, 'Australia Day', 'Australia Day', null, { shiftNextWeekday: true });
+      nthDow(3, 1, 1, 'Labour Day (WA)', 'Labour Day', ['AU-WA']);
+      nthDow(3, 1, 2, 'Labour Day / Canberra Day', 'Labour Day', ['AU-VIC', 'AU-TAS', 'AU-ACT', 'AU-SA']);
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      easterOffset(-1, 'Easter Saturday', 'Easter Saturday', [
+        'AU-NSW', 'AU-VIC', 'AU-QLD', 'AU-SA', 'AU-ACT', 'AU-NT'
+      ]);
+      easterOffset(0, 'Easter Sunday', 'Easter Sunday', ['AU-NSW', 'AU-VIC', 'AU-QLD', 'AU-ACT']);
+      easterOffset(1, 'Easter Monday', 'Easter Monday');
+      fixed(4, 25, 'Anzac Day', 'Anzac Day');
+      nthDow(5, 1, 1, 'Labour Day (QLD/NT)', 'Labour Day / May Day', ['AU-QLD', 'AU-NT']);
+      nthDow(6, 1, 2, "King's Birthday", "King's Birthday", [
+        'AU-NSW', 'AU-VIC', 'AU-SA', 'AU-TAS', 'AU-ACT', 'AU-NT'
+      ]);
+      nthDow(10, 1, 1, 'Labour Day (NSW/ACT/SA)', 'Labour Day', ['AU-NSW', 'AU-ACT', 'AU-SA', 'AU-QLD']);
+      nthDow(11, 2, 1, 'Melbourne Cup Day', 'Melbourne Cup Day', ['AU-VIC']);
+      fixed(12, 25, 'Christmas Day', 'Christmas Day', null, { shiftNextWeekday: true });
+      fixed(12, 26, 'Boxing Day / Proclamation Day', 'Boxing Day', null, { shiftNextWeekday: true });
+      return applyNextWeekdaySubstitute(list, 'AU');
+    }
+
+    case 'NZ': {
+      fixed(1, 1, "New Year's Day", "New Year's Day", null, { shiftNextWeekday: true });
+      fixed(1, 2, "Day after New Year's Day", "Day after New Year's Day", null, {
+        shiftNextWeekday: true
+      });
+      fixed(2, 6, 'Waitangi Day', 'Waitangi Day', null, { shiftNextWeekday: true });
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      easterOffset(1, 'Easter Monday', 'Easter Monday');
+      fixed(4, 25, 'Anzac Day', 'Anzac Day', null, { shiftNextWeekday: true });
+      nthDow(6, 1, 1, "King's Birthday", "King's Birthday");
+      nthDow(10, 1, 4, 'Labour Day', 'Labour Day');
+      fixed(12, 25, 'Christmas Day', 'Christmas Day', null, { shiftNextWeekday: true });
+      fixed(12, 26, 'Boxing Day', 'Boxing Day', null, { shiftNextWeekday: true });
+      return applyNextWeekdaySubstitute(list, 'NZ');
+    }
+
+    case 'JP': {
+      fixed(1, 1, "New Year's Day", '元日 (Ganjitsu)');
+      nthDow(1, 1, 2, 'Coming of Age Day', '成人の日 (Seijin no Hi)');
+      fixed(2, 11, 'National Foundation Day', '建国記念の日 (Kenkoku Kinen no Hi)');
+      if (Y >= 2020) {
+        fixed(2, 23, "The Emperor's Birthday", '天皇誕生日 (Tennō Tanjōbi)');
+      } else if (Y <= 2018) {
+        fixed(12, 23, "The Emperor's Birthday", '天皇誕生日 (Tennō Tanjōbi)');
+      }
+      const vernal = japaneseVernalEquinox(Y);
+      list.push(
+        makeHoliday({
+          date: vernal,
+          name: 'Vernal Equinox Day',
+          localName: '春分の日 (Shunbun no Hi)',
+          country: 'JP',
+          type: 'public',
+          rule: 'astronomical:vernal_equinox'
+        })
+      );
+      fixed(4, 29, 'Shōwa Day', '昭和の日 (Shōwa no Hi)');
+      fixed(5, 3, 'Constitution Memorial Day', '憲法記念日 (Kenpō Kinenbi)');
+      fixed(5, 4, 'Greenery Day', 'みどりの日 (Midori no Hi)');
+      fixed(5, 5, "Children's Day", 'こどもの日 (Kodomo no Hi)');
+      nthDow(7, 1, 3, 'Marine Day', '海の日 (Umi no Hi)');
+      if (Y >= 2016) {
+        fixed(8, 11, 'Mountain Day', '山の日 (Yama no Hi)');
+      }
+      const keiro = nthWeekdayOfMonth(Y, 9, 1, 3);
+      nthDow(9, 1, 3, 'Respect for the Aged Day', '敬老の日 (Keirō no Hi)');
+      const autumnal = japaneseAutumnalEquinox(Y);
+      // Kokumin no Kyūjitsu (Citizens' Holiday): if 1 calendar day separates Respect for the Aged Day and Autumnal Equinox
+      if (addCalendarDays(keiro, 2) === autumnal) {
+        list.push(
+          makeHoliday({
+            date: addCalendarDays(keiro, 1),
+            name: "Citizens' Holiday",
+            localName: '国民の休日 (Kokumin no Kyūjitsu)',
+            country: 'JP',
+            type: 'public',
+            rule: 'citizens_holiday_bridge'
+          })
+        );
+      }
+      list.push(
+        makeHoliday({
+          date: autumnal,
+          name: 'Autumnal Equinox Day',
+          localName: '秋分の日 (Shūbun no Hi)',
+          country: 'JP',
+          type: 'public',
+          rule: 'astronomical:autumnal_equinox'
+        })
+      );
+      nthDow(10, 1, 2, 'Sports Day', 'スポーツの日 (Supōtsu no Hi)');
+      fixed(11, 3, 'Culture Day', '文化の日 (Bunka no Hi)');
+      fixed(11, 23, 'Labor Thanksgiving Day', '勤労感謝の日 (Kinrō Kansha no Hi)');
+
+      // Furikae Kyūjitsu (Substitute Holiday when a Japanese national holiday falls on Sunday)
+      const occupied = new Set(list.map((h) => h.date));
+      const substitutes = [];
+      for (const h of list) {
+        if (dayOfWeek(h.date) === 0) {
+          let subDate = addCalendarDays(h.date, 1);
+          while (occupied.has(subDate)) {
+            subDate = addCalendarDays(subDate, 1);
+          }
+          occupied.add(subDate);
+          substitutes.push(
+            makeHoliday({
+              date: subDate,
+              name: `${h.name} (Substitute Holiday)`,
+              localName: '振替休日 (Furikae Kyūjitsu)',
+              country: 'JP',
+              type: 'public',
+              rule: `${h.rule} (furikae_kyujitsu)`
+            })
+          );
+        }
+      }
+      list.push(...substitutes);
+      break;
+    }
+
+    case 'BR': {
+      fixed(1, 1, "New Year's Day", 'Confraternização Universal');
+      easterOffset(-48, 'Carnival Monday', 'Segunda-feira de Carnaval');
+      easterOffset(-47, 'Carnival Tuesday', 'Terça-feira de Carnaval');
+      easterOffset(-2, 'Good Friday', 'Sexta-feira da Paixão');
+      fixed(4, 21, 'Tiradentes Day', 'Tiradentes');
+      fixed(5, 1, 'Labour Day', 'Dia do Trabalhador');
+      easterOffset(60, 'Corpus Christi', 'Corpus Christi');
+      fixed(7, 9, 'Constitutionalist Revolution Day', 'Revolução Constitucionalista', ['BR-SP']);
+      fixed(9, 7, 'Independence Day', 'Independência do Brasil');
+      fixed(10, 12, 'Our Lady of Aparecida', 'Nossa Senhora Aparecida');
+      fixed(11, 2, "All Souls' Day", 'Finados');
+      fixed(11, 15, 'Republic Proclamation Day', 'Proclamação da República');
+      if (Y >= 2024) {
+        fixed(11, 20, 'Black Awareness Day', 'Dia Nacional de Zumbi e da Consciência Negra');
+      } else {
+        fixed(11, 20, 'Black Awareness Day', 'Dia da Consciência Negra', ['BR-SP', 'BR-RJ']);
+      }
+      fixed(12, 25, 'Christmas Day', 'Natal');
+      break;
+    }
+
+    case 'MX': {
+      fixed(1, 1, "New Year's Day", 'Año Nuevo');
+      nthDow(2, 1, 1, 'Constitution Day', 'Día de la Constitución');
+      nthDow(3, 1, 3, "Benito Juárez's Birthday", 'Natalicio de Benito Juárez');
+      easterOffset(-3, 'Maundy Thursday', 'Jueves Santo');
+      easterOffset(-2, 'Good Friday', 'Viernes Santo');
+      fixed(5, 1, 'Labour Day', 'Día del Trabajo');
+      fixed(9, 16, 'Independence Day', 'Día de la Independencia');
+      if (Y >= 2024 && (Y - 2024) % 6 === 0) {
+        fixed(10, 1, 'Presidential Inauguration Day', 'Transmisión del Poder Ejecutivo Federal');
+      }
+      nthDow(11, 1, 3, 'Revolution Day', 'Día de la Revolución');
+      fixed(12, 25, 'Christmas Day', 'Navidad');
+      break;
+    }
+
+    case 'ZA': {
+      fixed(1, 1, "New Year's Day", "New Year's Day");
+      fixed(3, 21, 'Human Rights Day', 'Human Rights Day');
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      easterOffset(1, 'Family Day', 'Family Day');
+      fixed(4, 27, 'Freedom Day', 'Freedom Day');
+      fixed(5, 1, "Workers' Day", "Workers' Day");
+      fixed(6, 16, 'Youth Day', 'Youth Day');
+      fixed(8, 9, "National Women's Day", "National Women's Day");
+      fixed(9, 24, 'Heritage Day', 'Heritage Day');
+      fixed(12, 16, 'Day of Reconciliation', 'Day of Reconciliation');
+      fixed(12, 25, 'Christmas Day', 'Christmas Day');
+      fixed(12, 26, 'Day of Goodwill', 'Day of Goodwill');
+
+      // South African Public Holidays Act: whenever any public holiday falls on a Sunday, the following Monday shall be a public holiday
+      const occupied = new Set(list.map((h) => h.date));
+      const zaSubs = [];
+      for (const h of list) {
+        if (dayOfWeek(h.date) === 0) {
+          let nextMon = addCalendarDays(h.date, 1);
+          while (occupied.has(nextMon)) {
+            nextMon = addCalendarDays(nextMon, 1);
+          }
+          occupied.add(nextMon);
+          zaSubs.push(
+            makeHoliday({
+              date: nextMon,
+              name: `${h.name} (Observed)`,
+              localName: `${h.localName} (Observed)`,
+              country: 'ZA',
+              type: 'public',
+              rule: `${h.rule} (Sun->Mon)`
+            })
+          );
+        }
+      }
+      list.push(...zaSubs);
+      break;
+    }
+
+    case 'PT': {
+      fixed(1, 1, "New Year's Day", 'Ano Novo');
+      easterOffset(-47, 'Carnival', 'Carnaval');
+      easterOffset(-2, 'Good Friday', 'Sexta-feira Santa');
+      easterOffset(0, 'Easter Sunday', 'Domingo de Páscoa');
+      fixed(4, 25, 'Freedom Day', 'Dia da Liberdade');
+      fixed(5, 1, 'Labour Day', 'Dia do Trabalhador');
+      fixed(6, 10, 'Portugal Day', 'Dia de Portugal, de Camões e das Comunidades Portuguesas');
+      fixed(6, 13, "St. Anthony's Day", 'Dia de Santo António', ['PT-11']);
+      fixed(6, 24, "St. John's Day", 'Dia de São João', ['PT-13']);
+      easterOffset(60, 'Corpus Christi', 'Corpo de Deus');
+      fixed(8, 15, 'Assumption Day', 'Assunção de Nossa Senhora');
+      fixed(10, 5, 'Republic Day', 'Implantação da República');
+      fixed(11, 1, "All Saints' Day", 'Dia de Todos os Santos');
+      fixed(12, 1, 'Restoration of Independence', 'Restauração da Independência');
+      fixed(12, 8, 'Immaculate Conception', 'Imaculada Conceição');
+      fixed(12, 25, 'Christmas Day', 'Dia de Natal');
+      break;
+    }
+
+    case 'CZ': {
+      fixed(1, 1, "New Year's Day / Restoration Day", 'Den obnovy samostatného českého státu');
+      easterOffset(-2, 'Good Friday', 'Velký pátek');
+      easterOffset(1, 'Easter Monday', 'Velikonoční pondělí');
+      fixed(5, 1, 'Labour Day', 'Svátek práce');
+      fixed(5, 8, 'Victory in Europe Day', 'Den vítězství');
+      fixed(7, 5, 'Sts. Cyril and Methodius Day', 'Den slovanských věrozvěstů Cyrila a Metoděje');
+      fixed(7, 6, 'Jan Hus Day', 'Den upálení mistra Jana Husa');
+      fixed(9, 28, 'Czech Statehood Day', 'Den české státnosti');
+      fixed(10, 28, 'Independent Czechoslovak State Day', 'Den vzniku samostatného československého státu');
+      fixed(11, 17, 'Struggle for Freedom and Democracy Day', 'Den boje za svobodu a demokracii');
+      fixed(12, 24, 'Christmas Eve', 'Štědrý den');
+      fixed(12, 25, 'Christmas Day', '1. svátek vánoční');
+      fixed(12, 26, "St. Stephen's Day", '2. svátek vánoční');
+      break;
+    }
+
+    case 'HU': {
+      fixed(1, 1, "New Year's Day", 'Újév');
+      fixed(3, 15, '1848 Revolution Memorial Day', 'Nemzeti ünnep');
+      easterOffset(-2, 'Good Friday', 'Nagypéntek');
+      easterOffset(0, 'Easter Sunday', 'Húsvétvasárnap');
+      easterOffset(1, 'Easter Monday', 'Húsvéthétfő');
+      fixed(5, 1, 'Labour Day', 'A munka ünnepe');
+      easterOffset(49, 'Pentecost Sunday', 'Pünkösdvasárnap');
+      easterOffset(50, 'Pentecost Monday', 'Pünkösdhétfő');
+      fixed(8, 20, "St. Stephen's Day", 'Az államalapítás ünnepe');
+      fixed(10, 23, '1956 Revolution Memorial Day', 'Nemzeti ünnep');
+      fixed(11, 1, "All Saints' Day", 'Mindenszentek');
+      fixed(12, 25, 'Christmas Day', 'Karácsony');
+      fixed(12, 26, 'Second Day of Christmas', 'Karácsony másnapja');
+      break;
+    }
+
+    case 'RO': {
+      fixed(1, 1, "New Year's Day", 'Anul Nou');
+      fixed(1, 2, "Day after New Year's Day", 'A doua zi după Anul Nou');
+      fixed(1, 6, 'Epiphany', 'Boboteaza');
+      fixed(1, 7, 'Synaxis of St. John the Baptist', 'Sfântul Ioan Botezătorul');
+      fixed(1, 24, 'Day of the Unification of the Romanian Principalities', 'Ziua Unirii Principatelor Române');
+      easterOffset(-2, 'Orthodox Good Friday', 'Vinerea Mare', null, true);
+      easterOffset(0, 'Orthodox Easter Sunday', 'Paștele Ortodox', null, true);
+      easterOffset(1, 'Orthodox Easter Monday', 'A doua zi de Paște', null, true);
+      fixed(5, 1, 'Labour Day', 'Ziua Muncii');
+      fixed(6, 1, "Children's Day", 'Ziua Copilului');
+      easterOffset(49, 'Orthodox Pentecost', 'Rusaliile', null, true);
+      easterOffset(50, 'Orthodox Pentecost Monday', 'A doua zi de Rusalii', null, true);
+      fixed(8, 15, 'Dormition of the Mother of God', 'Adormirea Maicii Domnului');
+      fixed(11, 30, "St. Andrew's Day", 'Sfântul Apostol Andrei');
+      fixed(12, 1, 'Great Union Day', 'Ziua Națională a României');
+      fixed(12, 25, 'Christmas Day', 'Crăciunul');
+      fixed(12, 26, 'Second Day of Christmas', 'A doua zi de Crăciun');
+      break;
+    }
+
+    case 'GR': {
+      fixed(1, 1, "New Year's Day", 'Πρωτοχρονιά');
+      fixed(1, 6, 'Epiphany', 'Θεοφάνεια');
+      easterOffset(-48, 'Clean Monday', 'Καθαρά Δευτέρα', null, true);
+      fixed(3, 25, 'Greek Independence Day', 'Ευαγγελισμός της Θεοτόκου / 25η Μαρτίου');
+      easterOffset(-2, 'Orthodox Good Friday', 'Μεγάλη Παρασκευή', null, true);
+      easterOffset(0, 'Orthodox Easter Sunday', 'Κυριακή του Πάσχα', null, true);
+      easterOffset(1, 'Orthodox Easter Monday', 'Δευτέρα του Πάσχα', null, true);
+      fixed(5, 1, 'Labour Day', 'Εργατική Πρωτομαγιά');
+      easterOffset(50, 'Orthodox Whit Monday', 'Αγίου Πνεύματος', null, true);
+      fixed(8, 15, 'Dormition of the Mother of God', 'Κοίμηση της Θεοτόκου');
+      fixed(10, 28, 'Ohi Day', 'Επέτειος του Όχι');
+      fixed(12, 25, 'Christmas Day', 'Χριστούγεννα');
+      fixed(12, 26, 'Glorifying Mother of God', 'Σύναξη Υπεραγίας Θεοτόκου');
+      break;
+    }
+
+    case 'BG': {
+      fixed(1, 1, "New Year's Day", 'Нова година');
+      fixed(3, 3, 'Liberation Day', 'Ден на Освобождението на България');
+      easterOffset(-2, 'Orthodox Good Friday', 'Велики петък', null, true);
+      easterOffset(-1, 'Orthodox Holy Saturday', 'Велика събота', null, true);
+      easterOffset(0, 'Orthodox Easter Sunday', 'Великден', null, true);
+      easterOffset(1, 'Orthodox Easter Monday', 'Велики понеделник', null, true);
+      fixed(5, 1, 'Labour Day', 'Ден на труда');
+      fixed(5, 6, "St. George's Day", 'Гергьовден');
+      fixed(5, 24, 'Bulgarian Education and Culture and Slavonic Literature Day', 'Ден на българската просвета и култура');
+      fixed(9, 6, 'Unification Day', 'Ден на Съединението');
+      fixed(9, 22, 'Independence Day', 'Ден на Независимостта на България');
+      fixed(12, 24, 'Christmas Eve', 'Бъдни вечер');
+      fixed(12, 25, 'Christmas Day', 'Рождество Христово');
+      fixed(12, 26, 'Second Day of Christmas', 'Втори ден на Коледа');
+      break;
+    }
+
+    case 'SG': {
+      fixed(1, 1, "New Year's Day", "New Year's Day");
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      fixed(5, 1, 'Labour Day', 'Labour Day');
+      fixed(8, 9, 'National Day', 'National Day');
+      fixed(12, 25, 'Christmas Day', 'Christmas Day');
+      break;
+    }
+
+    case 'KR': {
+      fixed(1, 1, "New Year's Day", '신정');
+      fixed(3, 1, 'Independence Movement Day', '삼일절');
+      fixed(5, 5, "Children's Day", '어린이날');
+      fixed(6, 6, 'Memorial Day', '현충일');
+      fixed(8, 15, 'Liberation Day', '광복절');
+      fixed(10, 3, 'National Foundation Day', '개천절');
+      fixed(10, 9, 'Hangul Day', '한글날');
+      fixed(12, 25, 'Christmas Day', '기독탄신일');
+      break;
+    }
+
+    case 'IN': {
+      fixed(1, 26, 'Republic Day', 'गणतंत्र दिवस');
+      easterOffset(-2, 'Good Friday', 'Good Friday');
+      fixed(5, 1, 'Maharashtra Day / May Day', 'Maharashtra Din / May Day', ['IN-MH', 'IN-KA']);
+      fixed(8, 15, 'Independence Day', 'स्वतंत्रता दिवस');
+      fixed(10, 2, 'Gandhi Jayanti', 'गांधी जयंती');
+      fixed(11, 1, 'Karnataka Rajyotsava', 'ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ', ['IN-KA']);
+      fixed(12, 25, 'Christmas Day', 'Christmas Day');
+      break;
+    }
+
+    default:
+      throw new RangeError(`Unsupported country code "${country}"`);
+  }
+
+  return list.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+}

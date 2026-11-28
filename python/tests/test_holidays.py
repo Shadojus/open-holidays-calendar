@@ -1,0 +1,253 @@
+"""
+Comprehensive unit tests for shadojus-holidays-calendar (pure Python stdlib).
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+PYTHON_DIR = Path(__file__).resolve().parent.parent
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+
+from shadojus_holidays_calendar import (
+    ALLOWED_LIVE_HOSTS,
+    COUNTRY_CATALOG,
+    add_business_days,
+    assert_allowed_url,
+    business_days_between,
+    gregorian_easter,
+    holidays_for_year,
+    is_business_day,
+    is_holiday,
+    japanese_autumnal_equinox,
+    japanese_vernal_equinox,
+    list_countries,
+    next_business_day,
+    normalize_location,
+    nth_weekday,
+    orthodox_easter,
+    parse_date,
+    school_holidays,
+    subdivision_matrix,
+    to_iso_date,
+    weekday_before,
+    weekday_on_or_after,
+)
+
+
+class TestHolidaysCalendar(unittest.TestCase):
+    def test_01_gregorian_easter_meeus_butcher(self) -> None:
+        expected = {
+            2024: datetime.date(2024, 3, 31),
+            2025: datetime.date(2025, 4, 20),
+            2026: datetime.date(2026, 4, 5),
+            2027: datetime.date(2027, 3, 28),
+            2028: datetime.date(2028, 4, 16),
+            2030: datetime.date(2030, 4, 21),
+            2035: datetime.date(2035, 3, 25),
+        }
+        for year, dt in expected.items():
+            self.assertEqual(gregorian_easter(year), dt)
+
+    def test_02_orthodox_easter_julian_to_gregorian(self) -> None:
+        expected = {
+            2024: datetime.date(2024, 5, 5),
+            2025: datetime.date(2025, 4, 20),
+            2026: datetime.date(2026, 4, 12),
+            2027: datetime.date(2027, 5, 2),
+            2028: datetime.date(2028, 4, 16),
+        }
+        for year, dt in expected.items():
+            self.assertEqual(orthodox_easter(year), dt)
+
+    def test_03_nth_weekday_and_relative_rules(self) -> None:
+        # Python weekday: 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
+        # US Thanksgiving 2026: 4th Thursday (3) of Nov
+        self.assertEqual(nth_weekday(2026, 11, 3, 4), datetime.date(2026, 11, 26))
+        # US Memorial Day 2026: last Monday (0) of May
+        self.assertEqual(nth_weekday(2026, 5, 0, -1), datetime.date(2026, 5, 25))
+        # Buß- und Bettag 2026: Wednesday (2) strictly before Nov 23 -> 2026-11-18
+        self.assertEqual(weekday_before(2026, 11, 23, 2), datetime.date(2026, 11, 18))
+        # Swedish Midsummer Day 2026: Saturday (5) on or after June 20 -> 2026-06-20
+        self.assertEqual(weekday_on_or_after(2026, 6, 20, 5), datetime.date(2026, 6, 20))
+
+    def test_04_japanese_equinox_and_citizens_holiday(self) -> None:
+        self.assertEqual(japanese_vernal_equinox(2026), datetime.date(2026, 3, 20))
+        self.assertEqual(japanese_autumnal_equinox(2026), datetime.date(2026, 9, 23))
+        jp_2026 = holidays_for_year("JP", year=2026)
+        dates = {h["date"]: h for h in jp_2026}
+        self.assertIn("2026-09-22", dates)
+        self.assertIn("Citizens' Holiday", dates["2026-09-22"]["name"])
+
+    def test_05_all_16_german_bundeslaender_coverage(self) -> None:
+        de_subs = list(COUNTRY_CATALOG["DE"]["subdivisions"].keys())
+        self.assertEqual(len(de_subs), 16)
+        for sub in de_subs:
+            hols = holidays_for_year("DE", year=2026, subdivision=sub)
+            self.assertGreaterEqual(len(hols), 10, f"Expected >=10 holidays for {sub}")
+
+    def test_06_german_subdivision_specific_holidays(self) -> None:
+        # Heilige Drei Könige (BW, BY, ST)
+        self.assertIsNotNone(is_holiday("2026-01-06", "DE", "DE-BY"))
+        self.assertIsNotNone(is_holiday("2026-01-06", "DE", "DE-BW"))
+        self.assertIsNotNone(is_holiday("2026-01-06", "DE", "DE-ST"))
+        self.assertIsNone(is_holiday("2026-01-06", "DE", "DE-BE"))
+
+        # Frauentag (BE, MV)
+        self.assertIsNotNone(is_holiday("2026-03-08", "DE", "DE-BE"))
+        self.assertIsNotNone(is_holiday("2026-03-08", "DE", "DE-MV"))
+        self.assertIsNone(is_holiday("2026-03-08", "DE", "DE-NW"))
+
+        # Fronleichnam (BW, BY, HE, NW, RP, SL)
+        self.assertIsNotNone(is_holiday("2026-06-04", "DE", "DE-NW"))
+        self.assertIsNone(is_holiday("2026-06-04", "DE", "DE-SN"))
+
+        # Mariä Himmelfahrt (BY, SL)
+        self.assertIsNotNone(is_holiday("2026-08-15", "DE", "DE-SL"))
+        self.assertIsNone(is_holiday("2026-08-15", "DE", "DE-RP"))
+
+        # Weltkindertag (TH)
+        self.assertIsNotNone(is_holiday("2026-09-20", "DE", "DE-TH"))
+        self.assertIsNone(is_holiday("2026-09-20", "DE", "DE-BY"))
+
+        # Reformationstag (BB, HB, HH, MV, NI, SN, ST, SH, TH) & 2017 nationwide
+        self.assertIsNotNone(is_holiday("2026-10-31", "DE", "DE-HH"))
+        self.assertIsNone(is_holiday("2026-10-31", "DE", "DE-BY"))
+        self.assertIsNotNone(is_holiday("2017-10-31", "DE", "DE-BY"))
+
+        # Allerheiligen (BW, BY, NW, RP, SL)
+        self.assertIsNotNone(is_holiday("2026-11-01", "DE", "DE-BW"))
+        self.assertIsNone(is_holiday("2026-11-01", "DE", "DE-BE"))
+
+        # Buß- und Bettag (SN)
+        buss = is_holiday("2026-11-18", "DE", "DE-SN")
+        self.assertIsNotNone(buss)
+        self.assertEqual(buss["localName"], "Buß- und Bettag")
+        self.assertIsNone(is_holiday("2026-11-18", "DE", "DE-BB"))
+
+    def test_07_subdivision_matrix_de(self) -> None:
+        matrix = subdivision_matrix("DE", 2026)
+        self.assertEqual(len(matrix["subdivisions"]), 16)
+        self.assertEqual(matrix["totalsBySubdivision"]["DE-BY"], 13)
+        self.assertEqual(matrix["totalsBySubdivision"]["DE-BE"], 10)
+
+    def test_08_austria_9_bundeslaender_and_swiss_cantons(self) -> None:
+        self.assertEqual(len(COUNTRY_CATALOG["AT"]["subdivisions"]), 9)
+        self.assertIsNotNone(is_holiday("2026-11-15", "AT", "AT-9"))  # Leopolditag Wien
+        self.assertIsNone(is_holiday("2026-11-15", "AT", "AT-5"))
+        self.assertIsNotNone(is_holiday("2026-09-24", "AT", "AT-5"))  # Rupertitag Salzburg
+
+        # Swiss Cantons including Jeûne genevois (CH-GE)
+        self.assertIsNotNone(is_holiday("2026-09-10", "CH", "CH-GE"))
+        self.assertIsNone(is_holiday("2026-09-10", "CH", "CH-ZH"))
+
+    def test_09_32_countries_generation(self) -> None:
+        countries = list_countries()
+        self.assertGreaterEqual(len(countries), 30)
+        for c in countries:
+            hols = holidays_for_year(c["code"], year=2026)
+            self.assertGreaterEqual(len(hols), 4, f"Country {c['code']} has too few holidays")
+
+    def test_10_uk_and_us_subdivisions_and_observed_shifts(self) -> None:
+        # Scotland vs England Summer Bank Holiday 2026
+        self.assertIsNotNone(is_holiday("2026-08-03", "GB-SCT"))
+        self.assertIsNone(is_holiday("2026-08-03", "GB-ENG"))
+        self.assertIsNotNone(is_holiday("2026-08-31", "GB-ENG"))
+
+        # US Independence Day 2026 (Sat Jul 4 -> observed Fri Jul 3)
+        self.assertIsNotNone(is_holiday("2026-07-03", "US"))
+
+    def test_11_orthodox_easter_countries_greece_romania(self) -> None:
+        # 2026 Orthodox Easter Monday is 2026-04-13
+        self.assertIsNotNone(is_holiday("2026-04-13", "GR"))
+        self.assertIsNotNone(is_holiday("2026-04-13", "RO"))
+
+    def test_12_business_day_and_next_business_day(self) -> None:
+        self.assertTrue(is_business_day("2026-04-02", "DE"))
+        self.assertFalse(is_business_day("2026-04-03", "DE"))  # Karfreitag
+        self.assertFalse(is_business_day("2026-04-04", "DE"))  # Saturday
+        self.assertFalse(is_business_day("2026-04-06", "DE"))  # Ostermontag
+        self.assertEqual(next_business_day("2026-04-02", "DE"), "2026-04-07")
+
+    def test_13_add_business_days_forward_and_backward(self) -> None:
+        self.assertEqual(add_business_days("2026-04-02", 1, "DE"), "2026-04-07")
+        self.assertEqual(add_business_days("2026-04-07", -1, "DE"), "2026-04-02")
+        self.assertEqual(add_business_days("2026-04-03", 0, "DE"), "2026-04-07")
+
+    def test_14_business_days_between_easter_window(self) -> None:
+        res = business_days_between("2026-04-01", "2026-04-10", "DE")
+        self.assertEqual(res["calendarDays"], 9)
+        self.assertEqual(res["weekendDays"], 2)
+        self.assertEqual(res["holidayDays"], 2)
+        self.assertEqual(res["businessDays"], 5)
+        self.assertEqual(res["inclusiveBusinessDays"], 6)
+        self.assertEqual(len(res["excludedHolidays"]), 2)
+
+    def test_15_school_holidays_seed_and_mocked_live(self) -> None:
+        windows = school_holidays("DE", "DE-BY", 2026, live=False)
+        self.assertGreaterEqual(len(windows), 4)
+        self.assertTrue(any(w["localName"] == "Sommerferien" for w in windows))
+
+        mock_payload = json.dumps([
+            {
+                "start": "2026-07-09T00:00Z",
+                "end": "2026-08-22T00:00Z",
+                "year": 2026,
+                "stateCode": "BE",
+                "name": "sommerferien berlin 2026",
+            }
+        ]).encode("utf-8")
+        live_win = school_holidays(
+            "DE",
+            "DE-BE",
+            2026,
+            live=True,
+            fetch_fn=lambda url: mock_payload,
+        )
+        self.assertEqual(len(live_win), 1)
+        self.assertEqual(live_win[0]["startDate"], "2026-07-09")
+        self.assertEqual(live_win[0]["source"], "ferien-api.de")
+
+    def test_16_security_allowlist_enforcement(self) -> None:
+        self.assertIn("ferien-api.de", ALLOWED_LIVE_HOSTS)
+        parsed = assert_allowed_url("https://ferien-api.de/api/v1/holidays/BY/2026")
+        self.assertEqual(parsed.netloc, "ferien-api.de")
+        with self.assertRaises(ValueError):
+            assert_allowed_url("http://ferien-api.de/api/v1/holidays/BY/2026")
+        with self.assertRaises(ValueError):
+            assert_allowed_url("https://untrusted.example.org/holidays")
+
+    def test_17_cli_subprocess_execution(self) -> None:
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(PYTHON_DIR)
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "shadojus_holidays_calendar.cli",
+                "holidays",
+                "DE",
+                "2026",
+                "--subdivision",
+                "DE-SN",
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        data = json.loads(proc.stdout)
+        hol_list = data["holidays"] if isinstance(data, dict) and "holidays" in data else data
+        self.assertTrue(any(h["localName"] == "Buß- und Bettag" for h in hol_list))
+
+
+if __name__ == "__main__":
+    unittest.main()
