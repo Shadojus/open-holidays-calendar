@@ -1,6 +1,6 @@
 /**
  * @shadojus/open-holidays-calendar — Core Public Holidays, School Breaks & Business-Day Engine
- * 100% offline-capable, zero-dependency pure ESM.
+ * 100% offline-capable, zero-dependency pure ESM covering 243 countries & territories (402 subdivisions).
  */
 
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COUNTRY_CATALOG,
+  loadWorldCatalog,
   formatIsoDate,
   parseIsoDate,
   addCalendarDays,
@@ -19,12 +20,17 @@ import {
   weekdayOnOrAfter,
   japaneseVernalEquinox,
   japaneseAutumnalEquinox,
+  hijriToGregorian,
+  hijriDatesInYear,
+  hebrewHolidaysForYear,
+  lunarHolidayDate,
   normalizeLocation,
   generateCountryHolidays
 } from './rules.mjs';
 
 export {
   COUNTRY_CATALOG,
+  loadWorldCatalog,
   formatIsoDate,
   parseIsoDate,
   addCalendarDays,
@@ -36,6 +42,10 @@ export {
   weekdayOnOrAfter,
   japaneseVernalEquinox,
   japaneseAutumnalEquinox,
+  hijriToGregorian,
+  hijriDatesInYear,
+  hebrewHolidaysForYear,
+  lunarHolidayDate,
   normalizeLocation,
   generateCountryHolidays
 };
@@ -46,6 +56,7 @@ const SEED_PATH = path.join(DATA_DIR, 'seed.json');
 const SOURCES_PATH = path.join(DATA_DIR, 'SOURCES.json');
 
 export const ALLOWED_LIVE_HOSTS = Object.freeze([
+  'date.nager.at',
   'ferien-api.de',
   'openholidaysapi.org'
 ]);
@@ -101,9 +112,12 @@ export function listCountries() {
   return Object.values(COUNTRY_CATALOG).map((c) => ({
     code: c.code,
     name: c.name,
+    nameDe: c.nameDe || c.name,
     localName: c.localName,
     region: c.region,
     weekend: [...c.weekend],
+    nager: Boolean(c.nager),
+    openHolidays: Boolean(c.openHolidays),
     subdivisionCount: Object.keys(c.subdivisions).length,
     subdivisions: { ...c.subdivisions }
   }));
@@ -111,7 +125,7 @@ export function listCountries() {
 
 /**
  * Compute statutory public holidays for a country (and optional subdivision) in a given year.
- * @param {string} countryInput Country code (e.g. 'DE', 'US', 'GB-ENG')
+ * @param {string} countryInput Country code (e.g. 'DE', 'US', 'GB-ENG', 'SA', 'IL')
  * @param {object | number} [options] `{ year?: number, subdivision?: string, includeRegionalAll?: boolean }` or numeric year
  * @returns {Array<object>}
  */
@@ -175,8 +189,83 @@ export function holidaysForYear(countryInput, options = {}) {
 }
 
 /**
+ * Fetch live public holidays from allowlisted `https://date.nager.at/api/v3/PublicHolidays/{year}/{country}`
+ * with automatic offline fallback to `holidaysForYear`.
+ * @param {object} [options] `{ country?: string, subdivision?: string | null, year?: number, fetchImpl?: Function, timeoutMs?: number }`
+ * @returns {Promise<{ country: string, subdivision: string | null, year: number, mode: string, holidays: Array<object> }>}
+ */
+export async function fetchNagerHolidaysLive(options = {}) {
+  const { country, subdivision } = normalizeLocation(
+    options.country || 'DE',
+    options.subdivision || null
+  );
+  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const fetchFn = options.fetchImpl || globalThis.fetch;
+  const timeoutMs = options.timeoutMs || 15000;
+  const authoritative = new Set(['DE', 'AT', 'CH', 'GB', 'US', 'JP']);
+
+  if (COUNTRY_CATALOG[country]?.nager && typeof fetchFn === 'function') {
+    const url = assertAllowedUrl(
+      `https://date.nager.at/api/v3/PublicHolidays/${encodeURIComponent(String(year))}/${encodeURIComponent(country)}`
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchFn(url.toString(), {
+        headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
+        signal: controller.signal
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json) && json.length > 0) {
+          if (authoritative.has(country)) {
+            return {
+              country,
+              subdivision,
+              year,
+              mode: 'live',
+              holidays: holidaysForYear(country, { year, subdivision })
+            };
+          }
+          const out = [];
+          for (const item of json) {
+            const subs = Array.isArray(item.counties) && item.counties.length > 0 ? [...item.counties] : null;
+            const nationwide = !subs;
+            if (!nationwide && subdivision && !subs.includes(subdivision)) continue;
+            if (!nationwide && !subdivision && !options.includeRegionalAll) continue;
+            out.push({
+              date: String(item.date || '').slice(0, 10),
+              name: String(item.name || item.localName || 'Public Holiday'),
+              localName: String(item.localName || item.name || 'Public Holiday'),
+              country,
+              subdivision: subdivision || null,
+              subdivisions: subs,
+              nationwide,
+              type: 'public',
+              rule: 'nager-live'
+            });
+          }
+          return { country, subdivision, year, mode: 'live', holidays: out };
+        }
+      }
+    } catch {
+      // Fallback to offline world catalog + algorithmic rules
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return {
+    country,
+    subdivision,
+    year,
+    mode: 'seed',
+    holidays: holidaysForYear(country, { year, subdivision, includeRegionalAll: options.includeRegionalAll })
+  };
+}
+
+/**
  * Check whether a given date is a public holiday in the country (and optional subdivision).
- * Returns the holiday object if it is a holiday, or null otherwise.
  * @param {string | Date} dateInput
  * @param {string} countryInput
  * @param {object} [options] `{ subdivision?: string }`
@@ -232,9 +321,6 @@ export function nextBusinessDay(dateInput, countryInput, options = {}) {
 
 /**
  * Add (or subtract) N business days to/from a start date.
- * - If `days === 0`, returns `startDate` if it is a business day, or the next business day.
- * - If `days > 0`, advances N business days forward.
- * - If `days < 0`, steps |N| business days backward.
  * @param {string | Date} dateInput
  * @param {number} days
  * @param {string} countryInput
@@ -270,15 +356,6 @@ export function addBusinessDays(dateInput, days, countryInput, options = {}) {
 
 /**
  * Count business days, weekend days, and statutory holidays between startDate and endDate.
- * By default, counts [startDate, endDate] inclusive when `inclusive: true`, or [startDate, endDate) when `inclusive: false`.
- * Default is `inclusive: false` if startDate === endDate returns 0, or standard SLA working day count;
- * wait: we also expose both `businessDays` (startDate..endDate exclusive of endDate by default or configurable via `inclusive`)
- * and full day breakdown! Let's make `inclusive` default to `false` when computing standard date diffs (or `true` when specified),
- * and let's inspect how callers use `businessDaysBetween`.
- * Actually, let's check standard conventions:
- * If someone calls `businessDaysBetween('2026-04-01', '2026-04-10', 'DE', { subdivision: 'DE-BY' })`:
- * Let's support `inclusive` option (default `false` for date-difference `[start, end)` semantics, or `true` for inclusive `[start, end]` range),
- * AND include `inclusiveBusinessDays` and `exclusiveBusinessDays` in the returned summary so both are always available!
  * @param {string | Date} startDateInput
  * @param {string | Date} endDateInput
  * @param {string} countryInput
@@ -317,7 +394,6 @@ export function businessDaysBetween(startDateInput, endDateInput, countryInput, 
   const high = forward ? end : start;
   const sign = forward ? 1 : -1;
 
-  // Build holiday lookup map for all years spanned
   const lowYear = Number(low.slice(0, 4));
   const highYear = Number(high.slice(0, 4));
   const holidayMap = new Map();
@@ -355,7 +431,6 @@ export function businessDaysBetween(startDateInput, endDateInput, countryInput, 
     cursor = addCalendarDays(cursor, 1);
   }
 
-  // Also compute inclusive total for convenience
   const highIsBiz = isBusinessDay(high, country, { subdivision, weekend });
   const inclusiveBusinessDays = inclusive ? workingDays : workingDays + (highIsBiz ? 1 : 0);
   const exclusiveBusinessDays = inclusive ? Math.max(0, workingDays - (highIsBiz ? 1 : 0)) : workingDays;
@@ -421,11 +496,6 @@ export function subdivisionMatrix(countryInput = 'DE', year = 2026) {
 
 /**
  * Normalize raw ferien-api.de response array into canonical school holiday records.
- * @param {Array<object>} payload
- * @param {string} country
- * @param {string | null} subdivision
- * @param {number} year
- * @returns {Array<object>}
  */
 export function normalizeFerienApiPayload(payload, country = 'DE', subdivision = null, year = 2026) {
   if (!Array.isArray(payload)) {
@@ -450,9 +520,6 @@ export function normalizeFerienApiPayload(payload, country = 'DE', subdivision =
   });
 }
 
-/**
- * Synthesize deterministic school holiday windows when a year outside the seed is requested offline.
- */
 function synthesizeSchoolHolidays(country, subdivision, year) {
   const easter = gregorianEaster(year);
   const subCode = subdivision || (country === 'DE' ? 'DE-BY' : `${country}-ALL`);
@@ -502,23 +569,20 @@ function synthesizeSchoolHolidays(country, subdivision, year) {
 
 /**
  * Normalize raw openholidaysapi.org SchoolHolidays or PublicHolidays JSON array.
- * @param {Array<object>} payload
- * @param {string} country
- * @param {string | null} subdivision
- * @param {number} year
- * @returns {Array<object>}
  */
 export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivision = null, year = 2026) {
   if (!Array.isArray(payload)) {
     throw new TypeError('Expected openholidaysapi.org response to be a JSON array');
   }
+  const world = loadWorldCatalog();
+  const mappedSub = subdivision ? (world.ohSubAliasMap?.[subdivision] || subdivision) : null;
   const results = [];
   for (const item of payload) {
     if (!item || typeof item !== 'object') continue;
     const subs = Array.isArray(item.subdivisions)
       ? item.subdivisions.map((s) => s?.code).filter(Boolean)
       : [];
-    if (subdivision && !item.nationwide && subs.length > 0 && !subs.includes(subdivision)) {
+    if (subdivision && !item.nationwide && subs.length > 0 && !subs.includes(subdivision) && !subs.includes(mappedSub)) {
       continue;
     }
     const startRaw = String(item.startDate || item.start || '').slice(0, 10);
@@ -560,8 +624,6 @@ export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivisio
 
 /**
  * Fetch live school or public holidays from allowlisted `https://openholidaysapi.org/{SchoolHolidays|PublicHolidays}`.
- * @param {object} [options] `{ type?: 'SchoolHolidays' | 'PublicHolidays', country?: string, subdivision?: string | null, year?: number, languageIsoCode?: string, fetchImpl?: Function, timeoutMs?: number }`
- * @returns {Promise<Array<object>>}
  */
 export async function fetchOpenHolidaysLive(options = {}) {
   const endpoint = options.type === 'PublicHolidays' ? 'PublicHolidays' : 'SchoolHolidays';
@@ -576,16 +638,24 @@ export async function fetchOpenHolidaysLive(options = {}) {
     throw new Error('No fetch implementation available');
   }
   const timeoutMs = options.timeoutMs || 15000;
+  const world = loadWorldCatalog();
+  const validOhSubs = world.ohValidSubs?.[country] || [];
+  const mappedSub = subdivision ? (world.ohSubAliasMap?.[subdivision] || subdivision) : null;
+
   let rawUrl = `https://openholidaysapi.org/${endpoint}?countryIsoCode=${encodeURIComponent(country)}&validFrom=${year}-01-01&validTo=${year}-12-31&languageIsoCode=${encodeURIComponent(lang)}`;
-  if (subdivision) {
-    rawUrl += `&subdivisionCode=${encodeURIComponent(subdivision)}`;
+  if (mappedSub && (validOhSubs.length === 0 || validOhSubs.includes(mappedSub) || validOhSubs.includes(subdivision))) {
+    if (validOhSubs.includes(mappedSub)) {
+      rawUrl += `&subdivisionCode=${encodeURIComponent(mappedSub)}`;
+    } else if (subdivision) {
+      rawUrl += `&subdivisionCode=${encodeURIComponent(subdivision)}`;
+    }
   }
   const url = assertAllowedUrl(rawUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchFn(url.toString(), {
-      headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/1.0.0' },
+      headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
       signal: controller.signal
     });
     if (!res.ok) {
@@ -599,11 +669,7 @@ export async function fetchOpenHolidaysLive(options = {}) {
 }
 
 /**
- * Retrieve school holiday windows for a country/subdivision/year.
- * Uses offline data/seed.json by default. When `live: true`, queries allowlisted
- * `ferien-api.de` (for DE) and/or `openholidaysapi.org` with automatic offline fallback.
- * @param {object} [options] `{ country?: string, subdivision?: string, year?: number, live?: boolean, fetchImpl?: Function, timeoutMs?: number }`
- * @returns {Promise<{ country: string, subdivision: string | null, year: number, source: string, windows: Array<object> }> | Array<object>}
+ * Retrieve school holiday windows for a country/subdivision/year offline.
  */
 export function schoolHolidays(options = {}) {
   const { country, subdivision } = normalizeLocation(
@@ -627,10 +693,8 @@ export function schoolHolidays(options = {}) {
 }
 
 /**
- * Async school holiday resolver supporting optional live HTTPS fetch from `https://ferien-api.de/api/v1/holidays/{state}/{year}`
- * and `https://openholidaysapi.org/SchoolHolidays` with strict host allowlist validation and offline seed fallback.
- * @param {object} [options]
- * @returns {Promise<{ country: string, subdivision: string | null, year: number, mode: string, windows: Array<object> }>}
+ * Async school holiday resolver supporting optional live HTTPS fetch from `ferien-api.de`
+ * and `openholidaysapi.org` (all 36 supported school-holiday countries) with offline fallback.
  */
 export async function fetchSchoolHolidays(options = {}) {
   const { country, subdivision } = normalizeLocation(
@@ -653,7 +717,7 @@ export async function fetchSchoolHolidays(options = {}) {
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const res = await fetchFn(url.toString(), {
-            headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/1.0.0' },
+            headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
             signal: controller.signal
           });
           if (res.ok) {

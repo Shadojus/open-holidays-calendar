@@ -2,6 +2,8 @@
 
 **Deterministic Worldwide Public Holidays (Subdivision-Level), School Breaks & Business-Day Calculator** — 100% offline-capable, zero external runtime dependencies (`"dependencies": {}`), available as a Node.js ESM package, REST API server (OpenAPI 3.1.0), CLI, Model Context Protocol (`2024-11-05`) stdio server, and Python stdlib package (`shadojus-holidays-calendar`).
 
+**Live Tool:** <https://open-holidays-calendar.shadojus.com> (part of [shadojus.com/open](https://shadojus.com/open)).
+
 ---
 
 ## Key Capabilities
@@ -12,11 +14,12 @@
    - **Nth-Weekday & Relative Weekday Rules**: `nthWeekdayOfMonth(year, month, weekday, n)` (supporting `1..5` and `-1` for last occurrence), `weekdayBefore`, `weekdayOnOrAfter` (e.g., German *Buß- und Bettag*, Canadian *Victoria Day*, Swedish/Finnish *Midsummer Day*, Swiss *Jeûne genevois*).
    - **Japanese National Holidays**: NAOJ astronomical Vernal/Autumnal Equinox equations, *Happy Monday* system, *Furikae Kyūjitsu* (Sunday substitute holidays), and *Kokumin no Kyūjitsu* (Silver Week Citizens' Holiday bridging).
 
-2. **32 Countries with Full Subdivision Granularity**
+2. **243 Countries & Territories with 402 Subdivisions (100% Global Coverage)**
+   - **All 197 UN & Recognized Sovereign States + 46 Inhabited Territories**: Bundled in compact `data/holidays-world.json.gz` combining 204 Nager.Date countries/territories (verified 2024–2028 snapshots + derived multi-century rules for 1900–2199) and 39 non-Nager sovereign states & territories (`SA`, `AE`, `QA`, `KW`, `OM`, `JO`, `LB`, `IL`, `PS`, `IR`, `AF`, `PK`, `IN`, `LK`, `NP`, `BT`, `MV`, `TH`, `MY`, `MM`, `LA`, `BN`, `TW`, `KP`, `TL`, `AZ`, `UZ`, `TM`, `TJ`, `KG`, `XK`, `MU`, `FJ`, etc.) with Umm-al-Qura/Kuwaiti Hijri, Gauss/Molad Hebrew, and Meeus/Ephemeris Lunisolar calendars and country-specific weekend schedules (`Sat/Sun`, `Fri/Sat`, `Thu/Fri`, `Fri/Sun`).
    - **Germany (`DE`) — All 16 Bundesländer (`DE-BW`..`DE-TH`)**: *Heilige Drei Könige*, *Internationaler Frauentag* (`DE-BE`, `DE-MV`), *Karfreitag*, *Ostersonntag* (`DE-BB`), *Ostermontag*, *Tag der Arbeit*, *Christi Himmelfahrt*, *Pfingstsonntag* (`DE-BB`), *Pfingstmontag*, *Fronleichnam*, *Mariä Himmelfahrt*, *Weltkindertag* (`DE-TH`), *Tag der Deutschen Einheit*, *Reformationstag* (including 2017 nationwide anniversary), *Allerheiligen*, *Buß- und Bettag* (`DE-SN`), *1. & 2. Weihnachtstag*.
    - **Austria (`AT`) — All 9 Bundesländer (`AT-1`..`AT-9`)** including state patron holidays (*Josefstag*, *Florianitag*, *Rupertitag*, *Tag der Volksabstimmung*, *Martinstag*, *Leopolditag*).
    - **Switzerland (`CH`) — All 26 Cantons (`CH-ZH`, `CH-BE`, `CH-GE`, `CH-TI`, `CH-VD`, etc.)** including *Berchtoldstag*, *Auffahrt*, *Bundesfeiertag*, *Jeûne genevois*, *Lundi du Jeûne fédéral*, *Fronleichnam*, *Allerheiligen*, *Restauration de la République*.
-   - **Global Coverage**: `FR` (incl. Alsace-Moselle `FR-57`/`67`/`68`), `IT`, `ES`, `NL`, `BE`, `PL`, `SE`, `NO`, `FI`, `DK`, `GB` (`GB-ENG`, `GB-WLS`, `GB-SCT`, `GB-NIR`), `IE`, `US` (federal + states + weekend observance shifts), `CA`, `AU`, `NZ`, `JP`, `BR`, `MX`, `ZA`, `PT`, `CZ`, `HU`, `RO`, `GR`, `BG`, `SG`, `KR`, `IN`.
+   - **36 Live School-Holiday Countries**: Official school vacation schedules via `openholidaysapi.org` (and `ferien-api.de` for Germany) plus bundled offline KMK seed.
 
 3. **Working-Day & SLA Calculator (`src/index.mjs`)**
    - `holidaysForYear(country, { year, subdivision })`

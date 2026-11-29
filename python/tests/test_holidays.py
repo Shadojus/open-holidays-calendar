@@ -22,7 +22,10 @@ from shadojus_holidays_calendar import (
     add_business_days,
     assert_allowed_url,
     business_days_between,
+    fetch_nager_holidays_live,
     gregorian_easter,
+    hebrew_holidays_for_year,
+    hijri_dates_in_year,
     holidays_for_year,
     is_business_day,
     is_holiday,
@@ -30,6 +33,7 @@ from shadojus_holidays_calendar import (
     japanese_vernal_equinox,
     list_countries,
     load_seed_json,
+    lunar_holiday_date,
     next_business_day,
     normalize_location,
     nth_weekday,
@@ -273,6 +277,45 @@ class TestHolidaysCalendar(unittest.TestCase):
         )
         data_by = json.loads(proc_by.stdout)
         self.assertEqual(data_by["count"], 13)
+
+    def test_18_global_243_countries_and_multi_century_rules(self) -> None:
+        countries = list_countries()
+        self.assertEqual(len(countries), 243)
+        for cc in ["SA", "AE", "QA", "KW", "OM", "JO", "LB", "IL", "IR", "PK", "IN", "TH", "MY", "TW", "UZ", "XK", "FJ", "CO", "EG", "VN", "DJ"]:
+            for yr in (2010, 2026, 2030, 2045, 2099):
+                hols = holidays_for_year(cc, year=yr)
+                self.assertGreaterEqual(len(hols), 4, f"{cc} in {yr} returned <4 holidays")
+
+    def test_19_hijri_hebrew_lunisolar_and_nager_live(self) -> None:
+        heb26 = hebrew_holidays_for_year(2026)
+        self.assertEqual(heb26["pesach1"], datetime.date(2026, 4, 2))
+        self.assertEqual(heb26["yomHaAtzmaut"], datetime.date(2026, 4, 22))
+        self.assertEqual(heb26["roshHashanah1"], datetime.date(2026, 9, 12))
+        self.assertEqual(heb26["yomKippur"], datetime.date(2026, 9, 21))
+        self.assertIsNotNone(is_holiday("2026-09-21", "IL"))
+
+        self.assertEqual(lunar_holiday_date(2026, "cny"), datetime.date(2026, 2, 17))
+        self.assertEqual(lunar_holiday_date(2026, "diwali"), datetime.date(2026, 11, 8))
+        self.assertIsNotNone(is_holiday("2026-02-17", "TW"))
+        self.assertIsNotNone(is_holiday("2026-11-08", "IN"))
+        self.assertGreaterEqual(len(hijri_dates_in_year(2026, 10, 1)), 1)
+
+        mock_nager = json.dumps([
+            {"date": "2030-01-01", "name": "New Year's Day", "localName": "Año Nuevo", "counties": None, "types": ["Public"]}
+        ]).encode("utf-8")
+        live_co = fetch_nager_holidays_live("CO", year=2030, fetch_fn=lambda url: mock_nager)
+        self.assertEqual(live_co[0]["date"], "2030-01-01")
+
+    def test_20_international_weekends_sa_il_ae_ir(self) -> None:
+        # 2026-05-07=Thu, 2026-05-08=Fri, 2026-05-09=Sat, 2026-05-10=Sun
+        self.assertFalse(is_business_day("2026-05-08", "SA"))
+        self.assertTrue(is_business_day("2026-05-10", "SA"))
+        self.assertFalse(is_business_day("2026-05-08", "IL"))
+        self.assertTrue(is_business_day("2026-05-10", "IL"))
+        self.assertTrue(is_business_day("2026-05-08", "AE"))
+        self.assertFalse(is_business_day("2026-05-10", "AE"))
+        self.assertFalse(is_business_day("2026-05-07", "IR"))
+        self.assertTrue(is_business_day("2026-05-09", "IR"))
 
 
 if __name__ == "__main__":

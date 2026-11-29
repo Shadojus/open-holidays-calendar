@@ -13,9 +13,12 @@ export interface HolidayRecord {
 export interface CountryMetadata {
   code: string;
   name: string;
+  nameDe?: string;
   localName: string;
   region: string;
   weekend: number[];
+  nager?: boolean;
+  openHolidays?: boolean;
   subdivisionCount: number;
   subdivisions: Record<string, string>;
 }
@@ -68,6 +71,7 @@ export interface SchoolHolidayWindow {
 export const ALLOWED_LIVE_HOSTS: readonly string[];
 export const COUNTRY_CATALOG: Record<string, Omit<CountryMetadata, 'subdivisionCount'>>;
 
+export function loadWorldCatalog(): Record<string, unknown>;
 export function formatIsoDate(year: number, month: number, day: number): string;
 export function parseIsoDate(input: string | Date): { year: number; month: number; day: number; iso: string };
 export function addCalendarDays(isoDate: string, offsetDays: number): string;
@@ -79,11 +83,29 @@ export function weekdayBefore(year: number, month: number, day: number, targetWe
 export function weekdayOnOrAfter(year: number, month: number, day: number, targetWeekday: number): string;
 export function japaneseVernalEquinox(year: number): string;
 export function japaneseAutumnalEquinox(year: number): string;
+export function hijriToGregorian(hYear: number, hMonth: number, hDay: number, useUmmAlQura?: boolean): string;
+export function hijriDatesInYear(gregorianYear: number, hMonth: number, hDay: number, extraOffsetDays?: number): string[];
+export function hebrewHolidaysForYear(gregorianYear: number): Record<string, string>;
+export function lunarHolidayDate(gregorianYear: number, key: string, offsetDays?: number): string;
 export function normalizeLocation(countryInput: string, subdivisionInput?: string | null): { country: string; subdivision: string | null };
 export function assertAllowedUrl(inputUrl: string | URL): URL;
 export function listCountries(): CountryMetadata[];
 export function listSources(): Array<Record<string, unknown>>;
 export function holidaysForYear(countryInput: string, options?: HolidayQueryOptions | number): HolidayRecord[];
+export function fetchNagerHolidaysLive(options?: {
+  country?: string;
+  subdivision?: string | null;
+  year?: number;
+  includeRegionalAll?: boolean;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<{
+  country: string;
+  subdivision: string | null;
+  year: number;
+  mode: 'live' | 'seed';
+  holidays: HolidayRecord[];
+}>;
 export function isHoliday(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): HolidayRecord | null;
 export function isBusinessDay(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): boolean;
 export function nextBusinessDay(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): string;

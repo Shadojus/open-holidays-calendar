@@ -14,9 +14,14 @@ import {
   nthWeekdayOfMonth,
   japaneseVernalEquinox,
   japaneseAutumnalEquinox,
+  hijriToGregorian,
+  hijriDatesInYear,
+  hebrewHolidaysForYear,
+  lunarHolidayDate,
   listCountries,
   listSources,
   holidaysForYear,
+  fetchNagerHolidaysLive,
   isHoliday,
   isBusinessDay,
   nextBusinessDay,
@@ -234,7 +239,8 @@ test('6. School holidays offline seed & allowlisted ferien-api.de live fetch', a
 
   // Mocked live fetch from openholidaysapi.org (non-DE country or fallback)
   assert.ok(ALLOWED_LIVE_HOSTS.includes('openholidaysapi.org'));
-  assert.deepEqual([...ALLOWED_LIVE_HOSTS], ['ferien-api.de', 'openholidaysapi.org']);
+  assert.ok(ALLOWED_LIVE_HOSTS.includes('date.nager.at'));
+  assert.deepEqual([...ALLOWED_LIVE_HOSTS], ['date.nager.at', 'ferien-api.de', 'openholidaysapi.org']);
   const mockedOpenHol = await fetchSchoolHolidays({
     country: 'AT',
     subdivision: 'AT-9',
@@ -436,4 +442,64 @@ test('8. MCP 2024-11-05 JSON-RPC & CLI contracts', async () => {
       return true;
     }
   );
+});
+
+test('9. Global 243-country catalog, Hijri/Hebrew/Lunisolar calendars, multi-century rules & weekends', async () => {
+  const countries = listCountries();
+  assert.equal(countries.length, 243, `Expected 243 countries & territories, got ${countries.length}`);
+  const nagerCount = countries.filter((c) => c.nager).length;
+  assert.equal(nagerCount, 204, 'Expected all 204 Nager.Date countries');
+
+  // Verify non-Nager sovereign states & multi-year algorithmic generation (2010, 2030, 2045, 2099)
+  const keyStates = ['SA', 'AE', 'QA', 'KW', 'OM', 'JO', 'LB', 'IL', 'PS', 'IR', 'AF', 'PK', 'IN', 'LK', 'NP', 'TH', 'MY', 'TW', 'UZ', 'AZ', 'XK', 'FJ', 'CO', 'EG', 'VN', 'DJ'];
+  for (const cc of keyStates) {
+    for (const yr of [2010, 2026, 2030, 2045, 2099]) {
+      const hols = holidaysForYear(cc, yr);
+      assert.ok(hols.length >= 4, `Expected >=4 nationwide holidays for ${cc} in ${yr}, got ${hols.length}`);
+    }
+  }
+
+  // Exact Hebrew calendar (Israel 2026)
+  const heb26 = hebrewHolidaysForYear(2026);
+  assert.equal(heb26.pesach1, '2026-04-02');
+  assert.equal(heb26.yomHaAtzmaut, '2026-04-22');
+  assert.equal(heb26.roshHashanah1, '2026-09-12');
+  assert.equal(heb26.yomKippur, '2026-09-21');
+  assert.ok(isHoliday('2026-09-21', 'IL'));
+
+  // Lunisolar & Hijri verification (Chinese New Year 2026 = 2026-02-17, Diwali 2026 = 2026-11-08)
+  assert.equal(lunarHolidayDate(2026, 'cny'), '2026-02-17');
+  assert.equal(lunarHolidayDate(2026, 'diwali'), '2026-11-08');
+  assert.ok(isHoliday('2026-02-17', 'TW'));
+  assert.ok(isHoliday('2026-02-17', 'VN'));
+  assert.ok(isHoliday('2026-11-08', 'IN'));
+  assert.ok(hijriDatesInYear(2026, 10, 1).length >= 1);
+
+  // Country-specific weekends: Fri/Sat [5,6] in SA & IL vs Sat/Sun [0,6] in AE & DE vs Thu/Fri [4,5] in IR
+  // 2026-05-08 is Friday, 2026-05-09 is Saturday, 2026-05-10 is Sunday
+  assert.equal(isBusinessDay('2026-05-08', 'SA'), false, 'Friday is weekend in SA');
+  assert.equal(isBusinessDay('2026-05-10', 'SA'), true, 'Sunday is business day in SA');
+  assert.equal(isBusinessDay('2026-05-08', 'IL'), false, 'Friday is weekend in IL');
+  assert.equal(isBusinessDay('2026-05-10', 'IL'), true, 'Sunday is business day in IL');
+  assert.equal(isBusinessDay('2026-05-08', 'AE'), true, 'Friday is business day in AE');
+  assert.equal(isBusinessDay('2026-05-10', 'AE'), false, 'Sunday is weekend in AE');
+  assert.equal(isBusinessDay('2026-05-07', 'IR'), false, 'Thursday is weekend in IR');
+  assert.equal(isBusinessDay('2026-05-09', 'IR'), true, 'Saturday is business day in IR');
+
+  // Mocked Nager.Date live fetch
+  const liveNager = await fetchNagerHolidaysLive({
+    country: 'CO',
+    year: 2030,
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://date.nager.at/api/v3/PublicHolidays/2030/CO');
+      return {
+        ok: true,
+        async json() {
+          return [{ date: '2030-01-01', name: "New Year's Day", localName: 'Año Nuevo', counties: null, types: ['Public'] }];
+        }
+      };
+    }
+  });
+  assert.equal(liveNager.mode, 'live');
+  assert.equal(liveNager.holidays[0].date, '2030-01-01');
 });

@@ -1,7 +1,39 @@
 /**
  * @shadojus/open-holidays-calendar — Deterministic Computus & Worldwide Statutory Holiday Rules
- * Zero-dependency pure ESM module.
+ * Zero-dependency pure ESM module covering 243 countries & territories (all 197 sovereign states
+ * + 46 inhabited territories) across 1900..2199 with Gregorian/Orthodox Computus, Umm-al-Qura /
+ * Kuwaiti Hijri, Gauss/Molad Hebrew, and Meeus/Ephemeris Lunisolar calendars.
  */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+let _worldCatalogCache = null;
+
+/**
+ * Load and gunzip bundled `holidays-world.json.gz` once in memory.
+ * Supports both co-located engine layout (`./holidays-world.json.gz`) and repo layout (`../data/holidays-world.json.gz`).
+ * @returns {object}
+ */
+export function loadWorldCatalog() {
+  if (_worldCatalogCache) return _worldCatalogCache;
+  const candidates = [
+    path.join(__dirname, 'holidays-world.json.gz'),
+    path.resolve(__dirname, '..', 'data', 'holidays-world.json.gz'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) {
+      const raw = zlib.gunzipSync(fs.readFileSync(p));
+      _worldCatalogCache = JSON.parse(raw.toString('utf8'));
+      return _worldCatalogCache;
+    }
+  }
+  throw new Error('Missing bundled holidays-world.json.gz catalog');
+}
 
 /**
  * Format year, month (1-12), day (1-31) as YYYY-MM-DD.
@@ -18,7 +50,7 @@ export function formatIsoDate(year, month, day) {
 }
 
 /**
- * Parse YYYY-MM-DD or Date into { year, month, day } in UTC.
+ * Parse YYYY-MM-DD or Date into { year, month, day, iso } in UTC.
  * @param {string | Date} input
  * @returns {{ year: number, month: number, day: number, iso: string }}
  */
@@ -76,6 +108,11 @@ export function dayOfWeek(isoDate) {
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
 
+function rataDieToIso(rd) {
+  const dt = new Date((rd - 719163) * 86_400_000);
+  return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+}
+
 /**
  * Exact Meeus/Jones/Butcher Gregorian Easter Sunday calculation.
  * Valid for all Gregorian calendar years (1583..9999).
@@ -121,7 +158,6 @@ export function orthodoxEaster(year) {
   const e = (2 * a + 4 * b - d + 34) % 7;
   const month = Math.floor((d + e + 114) / 31);
   const day = ((d + e + 114) % 31) + 1;
-  // Secular difference between Julian and Gregorian calendars
   const centuryShift = Math.floor(Y / 100) - Math.floor(Y / 400) - 2;
   const dt = new Date(Date.UTC(Y, month - 1, day + centuryShift));
   return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
@@ -150,7 +186,6 @@ export function nthWeekdayOfMonth(year, month, weekday, n) {
     return formatIsoDate(Y, M, day);
   }
   if (n === -1) {
-    // Last day of month M
     const lastDayDt = new Date(Date.UTC(Y, M, 0));
     const lastDay = lastDayDt.getUTCDate();
     const lastDow = lastDayDt.getUTCDay();
@@ -162,8 +197,6 @@ export function nthWeekdayOfMonth(year, month, weekday, n) {
 
 /**
  * Find the strictly preceding occurrence of targetWeekday strictly before (year, month, day).
- * E.g. Buß- und Bettag is the Wednesday strictly before November 23 (falling in Nov 16..22).
- * Victoria Day is the Monday strictly before May 25 (falling in May 18..24).
  * @param {number} year
  * @param {number} month 1..12
  * @param {number} day 1..31
@@ -180,7 +213,6 @@ export function weekdayBefore(year, month, day, targetWeekday) {
 
 /**
  * Find the occurrence of targetWeekday on or after (year, month, day).
- * E.g. Swedish/Finnish Midsummer Day is Saturday on or after June 20 (falling in Jun 20..26).
  * @param {number} year
  * @param {number} month 1..12
  * @param {number} day 1..31
@@ -195,8 +227,7 @@ export function weekdayOnOrAfter(year, month, day, targetWeekday) {
 }
 
 /**
- * Japanese Vernal Equinox Day (Shunbun no Hi) in March.
- * Astronomical formula established by NAOJ for 1900..2099.
+ * Japanese Vernal Equinox Day (Shunbun no Hi) in March (NAOJ formula).
  * @param {number} year
  * @returns {string}
  */
@@ -214,8 +245,7 @@ export function japaneseVernalEquinox(year) {
 }
 
 /**
- * Japanese Autumnal Equinox Day (Shūbun no Hi) in September.
- * Astronomical formula established by NAOJ for 1900..2099.
+ * Japanese Autumnal Equinox Day (Shūbun no Hi) in September (NAOJ formula).
  * @param {number} year
  * @returns {string}
  */
@@ -233,12 +263,135 @@ export function japaneseAutumnalEquinox(year) {
 }
 
 /**
- * Country and Subdivision Registry (32 Countries).
+ * Convert an Islamic Hijri calendar date (hYear, hMonth 1..12, hDay 1..30) to Gregorian YYYY-MM-DD.
+ * Uses Saudi Umm al-Qura astronomical offsets (1999..2101) with deterministic Kuwaiti/Tabular fallback across 1900..2199.
+ * @param {number} hYear
+ * @param {number} hMonth
+ * @param {number} hDay
+ * @param {boolean} [useUmmAlQura=true]
+ * @returns {string}
  */
-export const COUNTRY_CATALOG = {
+export function hijriToGregorian(hYear, hMonth, hDay, useUmmAlQura = true) {
+  const hy = Math.trunc(hYear);
+  const hm = Math.trunc(hMonth);
+  const hd = Math.trunc(hDay);
+  const tabularRd =
+    hd +
+    Math.ceil(29.5 * (hm - 1)) +
+    (hy - 1) * 354 +
+    Math.floor((3 + 11 * hy) / 30) +
+    227014;
+  let shift = 0;
+  if (useUmmAlQura) {
+    const uaq = loadWorldCatalog().ummAlQuraOffsets;
+    const mShift = uaq?.[String(hy)]?.[String(hm)];
+    if (typeof mShift === 'number') shift = mShift;
+  }
+  return rataDieToIso(tabularRd + shift);
+}
+
+/**
+ * Return all Gregorian ISO dates within `gregorianYear` on which Hijri `(hMonth, hDay)` falls
+ * (handles twice-in-one-solar-year occurrences automatically).
+ * @param {number} gregorianYear
+ * @param {number} hMonth
+ * @param {number} hDay
+ * @param {number} [extraOffsetDays=0]
+ * @returns {string[]}
+ */
+export function hijriDatesInYear(gregorianYear, hMonth, hDay, extraOffsetDays = 0) {
+  const Y = Math.trunc(gregorianYear);
+  const approxHy = Math.round(((Y - 622) * 33) / 32);
+  const matches = [];
+  for (let hy = approxHy - 2; hy <= approxHy + 2; hy++) {
+    const baseIso = hijriToGregorian(hy, hMonth, hDay, true);
+    const iso = extraOffsetDays ? addCalendarDays(baseIso, extraOffsetDays) : baseIso;
+    if (Number(iso.slice(0, 4)) === Y) {
+      matches.push(iso);
+    }
+  }
+  return matches;
+}
+
+function hebrewCalendarElapsedDays(hYear) {
+  const monthsElapsed = Math.floor((235 * hYear - 234) / 19);
+  const partsElapsed = 12084 + 13753 * monthsElapsed;
+  let day = 29 * monthsElapsed + Math.floor(partsElapsed / 25920);
+  if ((3 * (day + 1)) % 7 < 3) {
+    day += 1;
+  }
+  return day;
+}
+
+function hebrewNewYearDelay(hYear) {
+  const ny0 = hebrewCalendarElapsedDays(hYear - 1);
+  const ny1 = hebrewCalendarElapsedDays(hYear);
+  const ny2 = hebrewCalendarElapsedDays(hYear + 1);
+  if (ny2 - ny1 === 356) return 2;
+  if (ny1 - ny0 === 382) return 1;
+  return 0;
+}
+
+function roshHashanahRataDie(hYear) {
+  return -1373427 + hebrewCalendarElapsedDays(hYear) + hebrewNewYearDelay(hYear);
+}
+
+/**
+ * Exact Gauss/Molad Hebrew calendar statutory holidays for a Gregorian year (valid 1900..2199).
+ * Includes Knesset Shabbat observance shifting rules for Yom HaAtzmaut.
+ * @param {number} gregorianYear
+ * @returns {Record<string, string>}
+ */
+export function hebrewHolidaysForYear(gregorianYear) {
+  const Y = Math.trunc(gregorianYear);
+  const rhAutumn = roshHashanahRataDie(Y + 3761);
+  const pesach1 = rhAutumn - 163;
+  const pesach7 = pesach1 + 6;
+  let yomHaAtzmaut = pesach1 + 20;
+  const iy5Dow = ((yomHaAtzmaut % 7) + 7) % 7;
+  if (iy5Dow === 5) yomHaAtzmaut -= 1;
+  else if (iy5Dow === 6) yomHaAtzmaut -= 2;
+  else if (iy5Dow === 1 && Y >= 2004) yomHaAtzmaut += 1;
+
+  return {
+    pesach1: rataDieToIso(pesach1),
+    pesach7: rataDieToIso(pesach7),
+    yomHaAtzmaut: rataDieToIso(yomHaAtzmaut),
+    shavuot: rataDieToIso(pesach1 + 50),
+    roshHashanah1: rataDieToIso(rhAutumn),
+    roshHashanah2: rataDieToIso(rhAutumn + 1),
+    yomKippur: rataDieToIso(rhAutumn + 9),
+    sukkot1: rataDieToIso(rhAutumn + 14),
+    simchatTorah: rataDieToIso(rhAutumn + 21),
+  };
+}
+
+/**
+ * Resolve verified lunisolar/astronomical holiday date (`cny`, `vesak`, `diwali`, `holi`, `thaipusam`, etc.) for 1900..2199.
+ * @param {number} gregorianYear
+ * @param {string} key
+ * @param {number} [offsetDays=0]
+ * @returns {string}
+ */
+export function lunarHolidayDate(gregorianYear, key, offsetDays = 0) {
+  const Y = Math.trunc(gregorianYear);
+  const eph = loadWorldCatalog().ephemeris?.[String(Y)];
+  const mmdd = eph?.[key];
+  if (!mmdd) {
+    throw new RangeError(`Unsupported lunisolar ephemeris key "${key}" for year ${Y}`);
+  }
+  const baseIso = `${String(Y).padStart(4, '0')}-${mmdd}`;
+  return offsetDays ? addCalendarDays(baseIso, offsetDays) : baseIso;
+}
+
+/**
+ * Core 32 Countries (preserving exact subdivision counts for DE=16, AT=9, CH=26, GB=4).
+ */
+const CORE_COUNTRY_CATALOG = {
   DE: {
     code: 'DE',
     name: 'Germany',
+    nameDe: 'Deutschland',
     localName: 'Deutschland',
     region: 'Europe',
     weekend: [0, 6],
@@ -264,6 +417,7 @@ export const COUNTRY_CATALOG = {
   AT: {
     code: 'AT',
     name: 'Austria',
+    nameDe: 'Österreich',
     localName: 'Österreich',
     region: 'Europe',
     weekend: [0, 6],
@@ -282,6 +436,7 @@ export const COUNTRY_CATALOG = {
   CH: {
     code: 'CH',
     name: 'Switzerland',
+    nameDe: 'Schweiz',
     localName: 'Schweiz / Suisse / Svizzera',
     region: 'Europe',
     weekend: [0, 6],
@@ -317,6 +472,7 @@ export const COUNTRY_CATALOG = {
   FR: {
     code: 'FR',
     name: 'France',
+    nameDe: 'Frankreich',
     localName: 'France',
     region: 'Europe',
     weekend: [0, 6],
@@ -330,6 +486,7 @@ export const COUNTRY_CATALOG = {
   IT: {
     code: 'IT',
     name: 'Italy',
+    nameDe: 'Italien',
     localName: 'Italia',
     region: 'Europe',
     weekend: [0, 6],
@@ -344,6 +501,7 @@ export const COUNTRY_CATALOG = {
   ES: {
     code: 'ES',
     name: 'Spain',
+    nameDe: 'Spanien',
     localName: 'España',
     region: 'Europe',
     weekend: [0, 6],
@@ -359,6 +517,7 @@ export const COUNTRY_CATALOG = {
   NL: {
     code: 'NL',
     name: 'Netherlands',
+    nameDe: 'Niederlande',
     localName: 'Nederland',
     region: 'Europe',
     weekend: [0, 6],
@@ -367,6 +526,7 @@ export const COUNTRY_CATALOG = {
   BE: {
     code: 'BE',
     name: 'Belgium',
+    nameDe: 'Belgien',
     localName: 'België / Belgique',
     region: 'Europe',
     weekend: [0, 6],
@@ -379,6 +539,7 @@ export const COUNTRY_CATALOG = {
   PL: {
     code: 'PL',
     name: 'Poland',
+    nameDe: 'Polen',
     localName: 'Polska',
     region: 'Europe',
     weekend: [0, 6],
@@ -387,6 +548,7 @@ export const COUNTRY_CATALOG = {
   SE: {
     code: 'SE',
     name: 'Sweden',
+    nameDe: 'Schweden',
     localName: 'Sverige',
     region: 'Europe',
     weekend: [0, 6],
@@ -395,6 +557,7 @@ export const COUNTRY_CATALOG = {
   NO: {
     code: 'NO',
     name: 'Norway',
+    nameDe: 'Norwegen',
     localName: 'Norge',
     region: 'Europe',
     weekend: [0, 6],
@@ -403,6 +566,7 @@ export const COUNTRY_CATALOG = {
   FI: {
     code: 'FI',
     name: 'Finland',
+    nameDe: 'Finnland',
     localName: 'Suomi',
     region: 'Europe',
     weekend: [0, 6],
@@ -411,6 +575,7 @@ export const COUNTRY_CATALOG = {
   DK: {
     code: 'DK',
     name: 'Denmark',
+    nameDe: 'Dänemark',
     localName: 'Danmark',
     region: 'Europe',
     weekend: [0, 6],
@@ -419,6 +584,7 @@ export const COUNTRY_CATALOG = {
   GB: {
     code: 'GB',
     name: 'United Kingdom',
+    nameDe: 'Vereinigtes Königreich',
     localName: 'United Kingdom',
     region: 'Europe',
     weekend: [0, 6],
@@ -432,6 +598,7 @@ export const COUNTRY_CATALOG = {
   IE: {
     code: 'IE',
     name: 'Ireland',
+    nameDe: 'Irland',
     localName: 'Éire / Ireland',
     region: 'Europe',
     weekend: [0, 6],
@@ -440,6 +607,7 @@ export const COUNTRY_CATALOG = {
   US: {
     code: 'US',
     name: 'United States',
+    nameDe: 'Vereinigte Staaten',
     localName: 'United States',
     region: 'Americas',
     weekend: [0, 6],
@@ -456,6 +624,7 @@ export const COUNTRY_CATALOG = {
   CA: {
     code: 'CA',
     name: 'Canada',
+    nameDe: 'Kanada',
     localName: 'Canada',
     region: 'Americas',
     weekend: [0, 6],
@@ -470,6 +639,7 @@ export const COUNTRY_CATALOG = {
   AU: {
     code: 'AU',
     name: 'Australia',
+    nameDe: 'Australien',
     localName: 'Australia',
     region: 'Oceania',
     weekend: [0, 6],
@@ -487,6 +657,7 @@ export const COUNTRY_CATALOG = {
   NZ: {
     code: 'NZ',
     name: 'New Zealand',
+    nameDe: 'Neuseeland',
     localName: 'Aotearoa / New Zealand',
     region: 'Oceania',
     weekend: [0, 6],
@@ -499,6 +670,7 @@ export const COUNTRY_CATALOG = {
   JP: {
     code: 'JP',
     name: 'Japan',
+    nameDe: 'Japan',
     localName: '日本',
     region: 'Asia',
     weekend: [0, 6],
@@ -507,6 +679,7 @@ export const COUNTRY_CATALOG = {
   BR: {
     code: 'BR',
     name: 'Brazil',
+    nameDe: 'Brasilien',
     localName: 'Brasil',
     region: 'Americas',
     weekend: [0, 6],
@@ -518,6 +691,7 @@ export const COUNTRY_CATALOG = {
   MX: {
     code: 'MX',
     name: 'Mexico',
+    nameDe: 'Mexiko',
     localName: 'México',
     region: 'Americas',
     weekend: [0, 6],
@@ -526,6 +700,7 @@ export const COUNTRY_CATALOG = {
   ZA: {
     code: 'ZA',
     name: 'South Africa',
+    nameDe: 'Südafrika',
     localName: 'South Africa',
     region: 'Africa',
     weekend: [0, 6],
@@ -534,6 +709,7 @@ export const COUNTRY_CATALOG = {
   PT: {
     code: 'PT',
     name: 'Portugal',
+    nameDe: 'Portugal',
     localName: 'Portugal',
     region: 'Europe',
     weekend: [0, 6],
@@ -545,6 +721,7 @@ export const COUNTRY_CATALOG = {
   CZ: {
     code: 'CZ',
     name: 'Czechia',
+    nameDe: 'Tschechien',
     localName: 'Česko',
     region: 'Europe',
     weekend: [0, 6],
@@ -553,6 +730,7 @@ export const COUNTRY_CATALOG = {
   HU: {
     code: 'HU',
     name: 'Hungary',
+    nameDe: 'Ungarn',
     localName: 'Magyarország',
     region: 'Europe',
     weekend: [0, 6],
@@ -561,6 +739,7 @@ export const COUNTRY_CATALOG = {
   RO: {
     code: 'RO',
     name: 'Romania',
+    nameDe: 'Rumänien',
     localName: 'România',
     region: 'Europe',
     weekend: [0, 6],
@@ -569,6 +748,7 @@ export const COUNTRY_CATALOG = {
   GR: {
     code: 'GR',
     name: 'Greece',
+    nameDe: 'Griechenland',
     localName: 'Ελλάδα',
     region: 'Europe',
     weekend: [0, 6],
@@ -577,6 +757,7 @@ export const COUNTRY_CATALOG = {
   BG: {
     code: 'BG',
     name: 'Bulgaria',
+    nameDe: 'Bulgarien',
     localName: 'България',
     region: 'Europe',
     weekend: [0, 6],
@@ -585,6 +766,7 @@ export const COUNTRY_CATALOG = {
   SG: {
     code: 'SG',
     name: 'Singapore',
+    nameDe: 'Singapur',
     localName: 'Singapore',
     region: 'Asia',
     weekend: [0, 6],
@@ -593,6 +775,7 @@ export const COUNTRY_CATALOG = {
   KR: {
     code: 'KR',
     name: 'South Korea',
+    nameDe: 'Südkorea',
     localName: '대한민국',
     region: 'Asia',
     weekend: [0, 6],
@@ -601,6 +784,7 @@ export const COUNTRY_CATALOG = {
   IN: {
     code: 'IN',
     name: 'India',
+    nameDe: 'Indien',
     localName: 'भारत / India',
     region: 'Asia',
     weekend: [0, 6],
@@ -611,6 +795,54 @@ export const COUNTRY_CATALOG = {
     }
   }
 };
+
+function buildFullCountryCatalog() {
+  const world = loadWorldCatalog();
+  const lockedSubCounts = new Set(['DE', 'AT', 'CH', 'GB']);
+  const out = {};
+
+  // 1. Keep priority 32 core countries first (preserving exact subdivisions for DE, AT, CH, GB, and enriching US, CA, ES, IT, FR, NL, PL, PT, CZ, RO, NZ, BR, IN)
+  for (const [cc, base] of Object.entries(CORE_COUNTRY_CATALOG)) {
+    const wEntry = world.countries?.[cc];
+    const mergedSubs = lockedSubCounts.has(cc)
+      ? { ...base.subdivisions }
+      : { ...base.subdivisions, ...(wEntry?.subdivisions || {}) };
+    out[cc] = {
+      ...base,
+      nameDe: wEntry?.nameDe || base.nameDe || base.name,
+      nager: Boolean(wEntry?.nager),
+      openHolidays: Boolean(wEntry?.openHolidays),
+      subdivisions: mergedSubs,
+    };
+  }
+
+  // 2. Append all remaining global countries & territories sorted alphabetically by ISO code
+  const extraCodes = Object.keys(world.countries || {})
+    .filter((cc) => !out[cc])
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const cc of extraCodes) {
+    const wEntry = world.countries[cc];
+    out[cc] = {
+      code: cc,
+      name: wEntry.name,
+      nameDe: wEntry.nameDe || wEntry.name,
+      localName: wEntry.localName || wEntry.name,
+      region: wEntry.region || 'World',
+      weekend: Array.isArray(wEntry.weekend) ? [...wEntry.weekend] : [0, 6],
+      nager: Boolean(wEntry.nager),
+      openHolidays: Boolean(wEntry.openHolidays),
+      subdivisions: { ...(wEntry.subdivisions || {}) },
+    };
+  }
+
+  return out;
+}
+
+/**
+ * Worldwide Country and Subdivision Registry (243 Countries & Territories).
+ */
+export const COUNTRY_CATALOG = buildFullCountryCatalog();
 
 /**
  * Normalize country and optional subdivision code.
@@ -637,7 +869,9 @@ export function normalizeLocation(countryInput, subdivisionInput = null) {
 
   const entry = COUNTRY_CATALOG[country];
   if (!entry) {
-    throw new RangeError(`Unsupported country code "${countryInput}". Supported: ${Object.keys(COUNTRY_CATALOG).join(', ')}`);
+    throw new RangeError(
+      `Unsupported country code "${countryInput}". Supported: ${Object.keys(COUNTRY_CATALOG).length} countries`
+    );
   }
 
   if (sub) {
@@ -654,9 +888,6 @@ export function normalizeLocation(countryInput, subdivisionInput = null) {
   return { country, subdivision: sub };
 }
 
-/**
- * Helper to create a normalized holiday record.
- */
 function makeHoliday({
   date,
   name,
@@ -678,10 +909,6 @@ function makeHoliday({
   };
 }
 
-/**
- * Add substitute Monday/Tuesday bank holiday rules when a fixed holiday falls on Saturday or Sunday
- * (Used for GB, IE, CA, AU, NZ).
- */
 function applyNextWeekdaySubstitute(holidays, country) {
   const occupied = new Set(holidays.map((h) => h.date));
   const additions = [];
@@ -712,6 +939,174 @@ function applyNextWeekdaySubstitute(holidays, country) {
     delete h.shiftNextWeekday;
   }
   return [...holidays, ...additions];
+}
+
+function evaluateCatalogRules(country, Y, rules, easter, orthoEaster) {
+  const out = [];
+  let hebCache = null;
+  const dowNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  for (const r of rules || []) {
+    const kind = r[0];
+    if (kind === 'F') {
+      const [, m, d, name, localName, subs] = r;
+      if (m === 2 && d === 29 && new Date(Date.UTC(Y, 1, 29)).getUTCMonth() !== 1) continue;
+      out.push(
+        makeHoliday({
+          date: formatIsoDate(Y, m, d),
+          name,
+          localName,
+          country,
+          subdivisions: subs || null,
+          rule: `fixed:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+        })
+      );
+    } else if (kind === 'FS') {
+      const [, m, d, name, localName, subs] = r;
+      const iso = formatIsoDate(Y, m, d);
+      const baseRule = `fixed:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      out.push(makeHoliday({ date: iso, name, localName, country, subdivisions: subs || null, rule: baseRule }));
+      if (dayOfWeek(iso) === 0) {
+        out.push(
+          makeHoliday({
+            date: addCalendarDays(iso, 1),
+            name: `${name} (Observed)`,
+            localName: `${localName || name} (Observed)`,
+            country,
+            subdivisions: subs || null,
+            rule: `${baseRule} (Sun->Mon)`
+          })
+        );
+      }
+    } else if (kind === 'FO') {
+      const [, m, d, name, localName, subs] = r;
+      const iso = formatIsoDate(Y, m, d);
+      const baseRule = `fixed:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      out.push(makeHoliday({ date: iso, name, localName, country, subdivisions: subs || null, rule: baseRule }));
+      const w = dayOfWeek(iso);
+      if (w === 6) {
+        out.push(
+          makeHoliday({
+            date: addCalendarDays(iso, -1),
+            name: `${name} (Observed)`,
+            localName: `${localName || name} (Observed)`,
+            country,
+            subdivisions: subs || null,
+            rule: `observed_fri:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+          })
+        );
+      } else if (w === 0) {
+        out.push(
+          makeHoliday({
+            date: addCalendarDays(iso, 1),
+            name: `${name} (Observed)`,
+            localName: `${localName || name} (Observed)`,
+            country,
+            subdivisions: subs || null,
+            rule: `observed_mon:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+          })
+        );
+      }
+    } else if (kind === 'E' || kind === 'O') {
+      const [, offset, name, localName, subs] = r;
+      const base = kind === 'O' ? orthoEaster : easter;
+      const prefix = kind === 'O' ? 'orthodox_easter' : 'easter';
+      const sign = offset >= 0 ? `+${offset}` : `${offset}`;
+      out.push(
+        makeHoliday({
+          date: addCalendarDays(base, offset),
+          name,
+          localName,
+          country,
+          subdivisions: subs || null,
+          rule: offset === 0 ? prefix : `${prefix}${sign}`
+        })
+      );
+    } else if (kind === 'N') {
+      const [, m, w, n, name, localName, subs] = r;
+      const nLabel = n === -1 ? 'last' : `${n}th`;
+      out.push(
+        makeHoliday({
+          date: nthWeekdayOfMonth(Y, m, w, n),
+          name,
+          localName,
+          country,
+          subdivisions: subs || null,
+          rule: `nth_weekday:${m}:${nLabel}_${dowNames[w]}`
+        })
+      );
+    } else if (kind === 'A') {
+      const [, m, d, w, name, localName, subs] = r;
+      out.push(
+        makeHoliday({
+          date: weekdayOnOrAfter(Y, m, d, w),
+          name,
+          localName,
+          country,
+          subdivisions: subs || null,
+          rule: `${dowNames[w].toLowerCase()}_on_or_after:${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+        })
+      );
+    } else if (kind === 'H') {
+      const [, hm, hd, offset, name, localName, subs] = r;
+      const dates = hijriDatesInYear(Y, hm, hd, offset);
+      for (const dtIso of dates) {
+        out.push(
+          makeHoliday({
+            date: dtIso,
+            name,
+            localName,
+            country,
+            subdivisions: subs || null,
+            rule: `hijri:${String(hm).padStart(2, '0')}-${String(hd).padStart(2, '0')}${offset ? (offset > 0 ? `+${offset}` : offset) : ''}`
+          })
+        );
+      }
+    } else if (kind === 'L') {
+      const [, key, offset, name, localName, subs] = r;
+      const dtIso = lunarHolidayDate(Y, key, offset);
+      out.push(
+        makeHoliday({
+          date: dtIso,
+          name,
+          localName,
+          country,
+          subdivisions: subs || null,
+          rule: `lunar:${key}${offset ? (offset > 0 ? `+${offset}` : offset) : ''}`
+        })
+      );
+    } else if (kind === 'HEB') {
+      const [, key, name, localName, subs] = r;
+      if (!hebCache) hebCache = hebrewHolidaysForYear(Y);
+      const dtIso = hebCache[key];
+      if (dtIso) {
+        out.push(
+          makeHoliday({
+            date: dtIso,
+            name,
+            localName,
+            country,
+            subdivisions: subs || null,
+            rule: `hebrew:${key}`
+          })
+        );
+      }
+    }
+  }
+  return out;
+}
+
+function dedupAndSortHolidays(items) {
+  const seen = new Set();
+  const result = [];
+  for (const h of items) {
+    const subKey = h.subdivisions ? h.subdivisions.join(',') : '*';
+    const key = `${h.date}|${h.name}|${subKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(h);
+  }
+  return result.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
 }
 
 /**
@@ -778,7 +1173,6 @@ export function generateCountryHolidays(country, year) {
 
   switch (country) {
     case 'DE': {
-      // 9 Nationwide German Public Holidays
       fixed(1, 1, "New Year's Day", 'Neujahr');
       easterOffset(-2, 'Good Friday', 'Karfreitag');
       easterOffset(1, 'Easter Monday', 'Ostermontag');
@@ -789,7 +1183,6 @@ export function generateCountryHolidays(country, year) {
       fixed(12, 25, 'Christmas Day', '1. Weihnachtstag');
       fixed(12, 26, 'Second Day of Christmas', '2. Weihnachtstag');
 
-      // Subdivision-level German statutory holidays across all 16 Bundesländer
       fixed(1, 6, 'Epiphany', 'Heilige Drei Könige', ['DE-BW', 'DE-BY', 'DE-ST']);
       const frauentagStates = Y >= 2023 ? ['DE-BE', 'DE-MV'] : Y >= 2019 ? ['DE-BE'] : [];
       if (frauentagStates.length > 0) {
@@ -798,18 +1191,12 @@ export function generateCountryHolidays(country, year) {
       easterOffset(0, 'Easter Sunday', 'Ostersonntag', ['DE-BB']);
       easterOffset(49, 'Whit Sunday', 'Pfingstsonntag', ['DE-BB']);
       easterOffset(60, 'Corpus Christi', 'Fronleichnam', [
-        'DE-BW',
-        'DE-BY',
-        'DE-HE',
-        'DE-NW',
-        'DE-RP',
-        'DE-SL'
+        'DE-BW', 'DE-BY', 'DE-HE', 'DE-NW', 'DE-RP', 'DE-SL'
       ]);
       fixed(8, 15, 'Assumption Day', 'Mariä Himmelfahrt', ['DE-BY', 'DE-SL']);
       if (Y >= 2019) {
         fixed(9, 20, "World Children's Day", 'Weltkindertag', ['DE-TH']);
       }
-      // Reformationstag: Nationwide in 2017 (500th anniversary), regional otherwise
       if (Y === 2017) {
         fixed(10, 31, 'Reformation Day', 'Reformationstag', null);
       } else {
@@ -820,13 +1207,8 @@ export function generateCountryHolidays(country, year) {
         fixed(10, 31, 'Reformation Day', 'Reformationstag', refStates);
       }
       fixed(11, 1, "All Saints' Day", 'Allerheiligen', [
-        'DE-BW',
-        'DE-BY',
-        'DE-NW',
-        'DE-RP',
-        'DE-SL'
+        'DE-BW', 'DE-BY', 'DE-NW', 'DE-RP', 'DE-SL'
       ]);
-      // Buß- und Bettag: Wednesday strictly before Nov 23 (Nov 16..22) in Sachsen (DE-SN)
       list.push(
         makeHoliday({
           date: weekdayBefore(Y, 11, 23, 3),
@@ -842,7 +1224,6 @@ export function generateCountryHolidays(country, year) {
     }
 
     case 'AT': {
-      // 13 Nationwide Austrian Public Holidays
       fixed(1, 1, "New Year's Day", 'Neujahr');
       fixed(1, 6, 'Epiphany', 'Heilige Drei Könige');
       easterOffset(1, 'Easter Monday', 'Ostermontag');
@@ -857,7 +1238,6 @@ export function generateCountryHolidays(country, year) {
       fixed(12, 25, 'Christmas Day', 'Christtag');
       fixed(12, 26, "St. Stephen's Day", 'Stefanitag');
 
-      // Austrian State Holidays (Landesfeiertage across AT-1..AT-9)
       fixed(3, 19, "St. Joseph's Day", 'Josefstag', ['AT-2', 'AT-6', 'AT-7', 'AT-8']);
       fixed(5, 4, "St. Florian's Day", 'Florianitag', ['AT-4']);
       fixed(9, 24, "St. Rupert's Day", 'Rupertitag', ['AT-5']);
@@ -868,13 +1248,11 @@ export function generateCountryHolidays(country, year) {
     }
 
     case 'CH': {
-      // Nationwide Swiss Holidays
       fixed(1, 1, "New Year's Day", 'Neujahr');
       easterOffset(39, 'Ascension Day', 'Auffahrt');
       fixed(8, 1, 'Swiss National Day', 'Bundesfeiertag');
       fixed(12, 25, 'Christmas Day', 'Weihnachtstag');
 
-      // Cantonal Holidays across Swiss Cantons
       fixed(1, 2, "St. Berchtold's Day", 'Berchtoldstag', [
         'CH-ZH', 'CH-BE', 'CH-LU', 'CH-OW', 'CH-GL', 'CH-ZG', 'CH-FR',
         'CH-SO', 'CH-SH', 'CH-AG', 'CH-TG', 'CH-VD', 'CH-NE', 'CH-JU'
@@ -909,7 +1287,6 @@ export function generateCountryHolidays(country, year) {
         'CH-LU', 'CH-UR', 'CH-SZ', 'CH-OW', 'CH-NW', 'CH-ZG', 'CH-FR',
         'CH-SO', 'CH-AI', 'CH-AG', 'CH-TI', 'CH-VS', 'CH-JU'
       ]);
-      // Jeûne genevois: Thursday after 1st Sunday of September (CH-GE)
       const firstSunSep = nthWeekdayOfMonth(Y, 9, 0, 1);
       list.push(
         makeHoliday({
@@ -922,7 +1299,6 @@ export function generateCountryHolidays(country, year) {
           rule: 'first_sunday_sep+4'
         })
       );
-      // Lundi du Jeûne fédéral: Monday after 3rd Sunday of September (CH-VD)
       const thirdSunSep = nthWeekdayOfMonth(Y, 9, 0, 3);
       list.push(
         makeHoliday({
@@ -975,14 +1351,14 @@ export function generateCountryHolidays(country, year) {
       easterOffset(1, 'Easter Monday', "Lunedì dell'Angelo");
       fixed(4, 25, 'Liberation Day', 'Festa della Liberazione');
       fixed(5, 1, 'Labour Day', 'Festa dei Lavoratori');
-      easterOffset(50, 'Whit Monday', 'Lunedì di Pentecoste', ['IT-BZ']);
+      easterOffset(50, 'Whit Monday', 'Lunedì di Pentecoste', ['IT-BZ', 'IT-32']);
       fixed(6, 2, 'Republic Day', 'Festa della Repubblica');
       fixed(6, 24, 'St. John the Baptist', 'San Giovanni Battista', ['IT-TO']);
-      fixed(6, 29, 'Sts. Peter and Paul', 'Santi Pietro e Paolo', ['IT-RM']);
+      fixed(6, 29, 'Sts. Peter and Paul', 'Santi Pietro e Paolo', ['IT-RM', 'IT-LA']);
       fixed(8, 15, 'Assumption Day', 'Ferragosto');
-      fixed(9, 19, 'St. Januarius', 'San Gennaro', ['IT-NA']);
+      fixed(9, 19, 'St. Januarius', 'San Gennaro', ['IT-NA', 'IT-CM']);
       fixed(11, 1, "All Saints' Day", 'Tutti i Santi');
-      fixed(12, 7, 'St. Ambrose', "Sant'Ambrogio", ['IT-MI']);
+      fixed(12, 7, 'St. Ambrose', "Sant'Ambrogio", ['IT-MI', 'IT-LO']);
       fixed(12, 8, 'Immaculate Conception', 'Immacolata Concezione');
       fixed(12, 25, 'Christmas Day', 'Natale');
       fixed(12, 26, "St. Stephen's Day", 'Santo Stefano');
@@ -993,14 +1369,17 @@ export function generateCountryHolidays(country, year) {
       fixed(1, 1, "New Year's Day", 'Año Nuevo');
       fixed(1, 6, 'Epiphany', 'Epifanía del Señor');
       fixed(2, 28, 'Andalusia Day', 'Día de Andalucía', ['ES-AN']);
-      fixed(3, 19, "St. Joseph's Day", 'San José', ['ES-VC']);
-      easterOffset(-3, 'Maundy Thursday', 'Jueves Santo', ['ES-MD', 'ES-AN', 'ES-PV', 'ES-GA']);
+      fixed(3, 19, "St. Joseph's Day", 'San José', ['ES-VC', 'ES-MC']);
+      easterOffset(-3, 'Maundy Thursday', 'Jueves Santo', [
+        'ES-MD', 'ES-AN', 'ES-PV', 'ES-GA', 'ES-AR', 'ES-AS', 'ES-CB', 'ES-CL', 'ES-CM', 'ES-CN', 'ES-EX', 'ES-IB', 'ES-MC', 'ES-NC', 'ES-RI'
+      ]);
       easterOffset(-2, 'Good Friday', 'Viernes Santo');
-      easterOffset(1, 'Easter Monday', 'Lunes de Pascua', ['ES-CT', 'ES-PV', 'ES-VC']);
+      easterOffset(1, 'Easter Monday', 'Lunes de Pascua', ['ES-CT', 'ES-PV', 'ES-VC', 'ES-IB', 'ES-NC', 'ES-RI']);
+      fixed(4, 23, 'St. George / Castile and León Day', 'San Jorge / Día de Aragón', ['ES-AR', 'ES-CL']);
       fixed(5, 1, 'Labour Day', 'Fiesta del Trabajo');
       fixed(5, 2, 'Community of Madrid Day', 'Fiesta de la Comunidad de Madrid', ['ES-MD']);
       fixed(6, 24, "St. John's Day", 'Sant Joan', ['ES-CT', 'ES-VC', 'ES-GA']);
-      fixed(7, 25, 'St. James / National Day of Galicia', 'Santiago Apóstol', ['ES-GA', 'ES-MD', 'ES-PV']);
+      fixed(7, 25, 'St. James / National Day of Galicia', 'Santiago Apóstol', ['ES-GA', 'ES-MD', 'ES-PV', 'ES-NC']);
       fixed(8, 15, 'Assumption Day', 'Asunción de la Virgen');
       fixed(9, 11, 'National Day of Catalonia', 'Diada Nacional de Catalunya', ['ES-CT']);
       fixed(10, 9, 'Day of the Valencian Community', 'Dia de la Comunitat Valenciana', ['ES-VC']);
@@ -1009,7 +1388,7 @@ export function generateCountryHolidays(country, year) {
       fixed(12, 6, 'Spanish Constitution Day', 'Día de la Constitución Española');
       fixed(12, 8, 'Immaculate Conception', 'Inmaculada Concepción');
       fixed(12, 25, 'Christmas Day', 'Natividad del Señor');
-      fixed(12, 26, "St. Stephen's Day", 'Sant Esteve', ['ES-CT']);
+      fixed(12, 26, "St. Stephen's Day", 'Sant Esteve', ['ES-CT', 'ES-IB']);
       break;
     }
 
@@ -1018,7 +1397,6 @@ export function generateCountryHolidays(country, year) {
       easterOffset(-2, 'Good Friday', 'Goede Vrijdag');
       easterOffset(0, 'Easter Sunday', 'Eerste Paasdag');
       easterOffset(1, 'Easter Monday', 'Tweede Paasdag');
-      // King's Day: April 27, shifted to April 26 if April 27 is Sunday
       const apr27Dow = dayOfWeek(formatIsoDate(Y, 4, 27));
       const kingsDay = apr27Dow === 0 ? 26 : 27;
       fixed(4, kingsDay, "King's Day", 'Koningsdag', null, { rule: 'fixed:04-27 (Sun->04-26)' });
@@ -1077,7 +1455,6 @@ export function generateCountryHolidays(country, year) {
       easterOffset(39, 'Ascension Day', 'Kristi himmelsfärdsdag');
       easterOffset(49, 'Pentecost Sunday', 'Pingstdagen');
       fixed(6, 6, 'National Day of Sweden', 'Sveriges nationaldag');
-      // Midsummer Eve & Midsummer Day (Friday & Saturday in Jun 19..26)
       const midsummerDay = weekdayOnOrAfter(Y, 6, 20, 6);
       list.push(
         makeHoliday({
@@ -1099,7 +1476,6 @@ export function generateCountryHolidays(country, year) {
           rule: 'saturday_between:06-20..06-26'
         })
       );
-      // All Saints' Day: Saturday between Oct 31 and Nov 6
       list.push(
         makeHoliday({
           date: weekdayOnOrAfter(Y, 10, 31, 6),
@@ -1211,9 +1587,7 @@ export function generateCountryHolidays(country, year) {
       });
       nthDow(8, 1, 1, 'Summer Bank Holiday (Scotland)', 'Summer Bank Holiday', ['GB-SCT']);
       nthDow(8, 1, -1, 'Summer Bank Holiday', 'Summer Bank Holiday', [
-        'GB-ENG',
-        'GB-WLS',
-        'GB-NIR'
+        'GB-ENG', 'GB-WLS', 'GB-NIR'
       ]);
       fixed(11, 30, "St. Andrew's Day", "St. Andrew's Day", ['GB-SCT'], { shiftNextWeekday: true });
       fixed(12, 25, 'Christmas Day', 'Christmas Day', null, { shiftNextWeekday: true });
@@ -1243,7 +1617,6 @@ export function generateCountryHolidays(country, year) {
     }
 
     case 'US': {
-      // U.S. Federal Holidays (5 U.S.C. § 6103) with Saturday->Friday / Sunday->Monday observance
       const addUsFederal = (m, d, name, subs = null) => {
         const iso = formatIsoDate(Y, m, d);
         fixed(m, d, name, name, subs);
@@ -1279,7 +1652,7 @@ export function generateCountryHolidays(country, year) {
       nthDow(1, 1, 3, 'Martin Luther King Jr. Day', 'Martin Luther King Jr. Day');
       nthDow(2, 1, 3, "Washington's Birthday (Presidents' Day)", "Presidents' Day");
       fixed(3, 31, 'Cesar Chavez Day', 'Cesar Chavez Day', ['US-CA']);
-      nthDow(4, 1, 3, "Patriots' Day", "Patriots' Day", ['US-MA']);
+      nthDow(4, 1, 3, "Patriots' Day", "Patriots' Day", ['US-MA', 'US-ME']);
       fixed(4, 16, 'Emancipation Day', 'Emancipation Day', ['US-DC']);
       nthDow(5, 1, -1, 'Memorial Day', 'Memorial Day');
       if (Y >= 2021) {
@@ -1306,7 +1679,7 @@ export function generateCountryHolidays(country, year) {
           name: 'Day after Thanksgiving',
           localName: 'Day after Thanksgiving',
           country: 'US',
-          subdivisions: ['US-CA', 'US-TX', 'US-FL', 'US-IL'],
+          subdivisions: ['US-CA', 'US-TX', 'US-FL', 'US-IL', 'US-PA', 'US-MI', 'US-WA'],
           type: 'public',
           rule: 'nth_weekday:11:4th_Thu+1'
         })
@@ -1317,10 +1690,11 @@ export function generateCountryHolidays(country, year) {
 
     case 'CA': {
       fixed(1, 1, "New Year's Day", "New Year's Day / Jour de l'An", null, { shiftNextWeekday: true });
-      nthDow(2, 1, 3, 'Family Day', 'Family Day', ['CA-ON', 'CA-BC', 'CA-AB', 'CA-NS']);
+      nthDow(2, 1, 3, 'Family Day / Louis Riel / Islander Day', 'Family Day', [
+        'CA-ON', 'CA-BC', 'CA-AB', 'CA-NS', 'CA-MB', 'CA-NB', 'CA-PE', 'CA-SK'
+      ]);
       easterOffset(-2, 'Good Friday', 'Good Friday / Vendredi saint');
       easterOffset(1, 'Easter Monday', 'Easter Monday / Lundi de Pâques', ['CA-QC']);
-      // Victoria Day: Monday before May 25
       list.push(
         makeHoliday({
           date: weekdayBefore(Y, 5, 25, 1),
@@ -1331,11 +1705,14 @@ export function generateCountryHolidays(country, year) {
           rule: 'monday_before:05-25'
         })
       );
+      fixed(6, 21, 'National Indigenous Peoples Day', 'National Indigenous Peoples Day', ['CA-NT', 'CA-NU', 'CA-YT']);
       fixed(6, 24, 'Saint-Jean-Baptiste Day', 'Fête nationale du Québec', ['CA-QC'], {
         shiftNextWeekday: true
       });
       fixed(7, 1, 'Canada Day', 'Canada Day / Fête du Canada', null, { shiftNextWeekday: true });
-      nthDow(8, 1, 1, 'Civic Holiday', 'Civic Holiday', ['CA-ON', 'CA-BC', 'CA-AB', 'CA-NS']);
+      nthDow(8, 1, 1, 'Civic Holiday', 'Civic Holiday', [
+        'CA-ON', 'CA-BC', 'CA-AB', 'CA-NS', 'CA-MB', 'CA-NB', 'CA-NT', 'CA-NU', 'CA-SK'
+      ]);
       nthDow(9, 1, 1, 'Labour Day', 'Labour Day / Fête du Travail');
       if (Y >= 2021) {
         fixed(
@@ -1347,8 +1724,10 @@ export function generateCountryHolidays(country, year) {
           { shiftNextWeekday: true }
         );
       }
-      nthDow(10, 1, 2, 'Thanksgiving Day', "Thanksgiving / Action de grâce");
-      fixed(11, 11, 'Remembrance Day', 'Remembrance Day / Jour du Souvenir', ['CA-BC', 'CA-AB', 'CA-NS'], {
+      nthDow(10, 1, 2, 'Thanksgiving Day', 'Thanksgiving / Action de grâce');
+      fixed(11, 11, 'Remembrance Day', 'Remembrance Day / Jour du Souvenir', [
+        'CA-BC', 'CA-AB', 'CA-NS', 'CA-NB', 'CA-NL', 'CA-NT', 'CA-NU', 'CA-PE', 'CA-SK', 'CA-YT'
+      ], {
         shiftNextWeekday: true
       });
       fixed(12, 25, 'Christmas Day', 'Christmas Day / Noël', null, { shiftNextWeekday: true });
@@ -1428,7 +1807,6 @@ export function generateCountryHolidays(country, year) {
       const keiro = nthWeekdayOfMonth(Y, 9, 1, 3);
       nthDow(9, 1, 3, 'Respect for the Aged Day', '敬老の日 (Keirō no Hi)');
       const autumnal = japaneseAutumnalEquinox(Y);
-      // Kokumin no Kyūjitsu (Citizens' Holiday): if 1 calendar day separates Respect for the Aged Day and Autumnal Equinox
       if (addCalendarDays(keiro, 2) === autumnal) {
         list.push(
           makeHoliday({
@@ -1455,7 +1833,6 @@ export function generateCountryHolidays(country, year) {
       fixed(11, 3, 'Culture Day', '文化の日 (Bunka no Hi)');
       fixed(11, 23, 'Labor Thanksgiving Day', '勤労感謝の日 (Kinrō Kansha no Hi)');
 
-      // Furikae Kyūjitsu (Substitute Holiday when a Japanese national holiday falls on Sunday)
       const occupied = new Set(list.map((h) => h.date));
       const substitutes = [];
       for (const h of list) {
@@ -1533,7 +1910,6 @@ export function generateCountryHolidays(country, year) {
       fixed(12, 25, 'Christmas Day', 'Christmas Day');
       fixed(12, 26, 'Day of Goodwill', 'Day of Goodwill');
 
-      // South African Public Holidays Act: whenever any public holiday falls on a Sunday, the following Monday shall be a public holiday
       const occupied = new Set(list.map((h) => h.date));
       const zaSubs = [];
       for (const h of list) {
@@ -1567,8 +1943,8 @@ export function generateCountryHolidays(country, year) {
       fixed(4, 25, 'Freedom Day', 'Dia da Liberdade');
       fixed(5, 1, 'Labour Day', 'Dia do Trabalhador');
       fixed(6, 10, 'Portugal Day', 'Dia de Portugal, de Camões e das Comunidades Portuguesas');
-      fixed(6, 13, "St. Anthony's Day", 'Dia de Santo António', ['PT-11']);
-      fixed(6, 24, "St. John's Day", 'Dia de São João', ['PT-13']);
+      fixed(6, 13, "St. Anthony's Day", 'Dia de Santo António', ['PT-11', 'PT-LI']);
+      fixed(6, 24, "St. John's Day", 'Dia de São João', ['PT-13', 'PT-PO']);
       easterOffset(60, 'Corpus Christi', 'Corpo de Deus');
       fixed(8, 15, 'Assumption Day', 'Assunção de Nossa Senhora');
       fixed(10, 5, 'Republic Day', 'Implantação da República');
@@ -1671,6 +2047,16 @@ export function generateCountryHolidays(country, year) {
 
     case 'SG': {
       fixed(1, 1, "New Year's Day", "New Year's Day");
+      list.push(
+        ...evaluateCatalogRules('SG', Y, [
+          ['L', 'cny', 0, 'Chinese New Year', 'Chinese New Year', null],
+          ['L', 'cny', 1, 'Chinese New Year (Day 2)', 'Chinese New Year (Day 2)', null],
+          ['H', 10, 1, 0, 'Hari Raya Puasa (Eid al-Fitr)', 'Hari Raya Puasa', null],
+          ['L', 'vesak', 0, 'Vesak Day', 'Vesak Day', null],
+          ['H', 12, 10, 0, 'Hari Raya Haji (Eid al-Adha)', 'Hari Raya Haji', null],
+          ['L', 'diwali', 0, 'Deepavali', 'Deepavali', null],
+        ], easter, orthoEaster)
+      );
       easterOffset(-2, 'Good Friday', 'Good Friday');
       fixed(5, 1, 'Labour Day', 'Labour Day');
       fixed(8, 9, 'National Day', 'National Day');
@@ -1680,6 +2066,17 @@ export function generateCountryHolidays(country, year) {
 
     case 'KR': {
       fixed(1, 1, "New Year's Day", '신정');
+      list.push(
+        ...evaluateCatalogRules('KR', Y, [
+          ['L', 'cny', -1, "Lunar New Year's Eve (Seollal)", '설날 연휴', null],
+          ['L', 'cny', 0, 'Lunar New Year (Seollal)', '설날', null],
+          ['L', 'cny', 1, 'Lunar New Year Holiday', '설날 연휴', null],
+          ['L', 'l0408', 0, "Buddha's Birthday", '부처님 오신 날', null],
+          ['L', 'l0815', -1, 'Chuseok Eve', '추석 연휴', null],
+          ['L', 'l0815', 0, 'Chuseok (Korean Thanksgiving)', '추석', null],
+          ['L', 'l0815', 1, 'Chuseok Holiday', '추석 연휴', null],
+        ], easter, orthoEaster)
+      );
       fixed(3, 1, 'Independence Movement Day', '삼일절');
       fixed(5, 5, "Children's Day", '어린이날');
       fixed(6, 6, 'Memorial Day', '현충일');
@@ -1691,19 +2088,68 @@ export function generateCountryHolidays(country, year) {
     }
 
     case 'IN': {
+      fixed(1, 14, 'Makar Sankranti / Pongal', 'पोंगल / मकर संक्रांति', ['IN-TN', 'IN-GJ', 'IN-KA', 'IN-TG']);
       fixed(1, 26, 'Republic Day', 'गणतंत्र दिवस');
+      list.push(
+        ...evaluateCatalogRules('IN', Y, [
+          ['L', 'shivaratri', 0, 'Maha Shivaratri', 'महाशिवरात्रि', ['IN-MH', 'IN-UP', 'IN-GJ', 'IN-KA', 'IN-KL', 'IN-TG', 'IN-HR']],
+          ['L', 'holi', 0, 'Holi', 'होली', null],
+          ['H', 10, 1, 0, 'Id-ul-Fitr (Eid al-Fitr)', 'ईद-उल-फ़ित्र', null],
+          ['L', 'vesak', 0, 'Buddha Purnima', 'बुद्ध पूर्णिमा', null],
+          ['H', 12, 10, 0, 'Id-ul-Zuha (Bakrid / Eid al-Adha)', 'ईद-उल-ज़ुहा (बकरीद)', null],
+          ['H', 1, 10, 0, 'Muharram (Ashura)', 'मुहर्रम', null],
+          ['H', 3, 12, 0, "Milad-un-Nabi (Prophet's Birthday)", 'मिलाद-उन-नबी', null],
+          ['L', 'dashain', 0, 'Dussehra (Vijaya Dashami)', 'दशहरा (विजयादशमी)', null],
+          ['L', 'diwali', 0, 'Diwali (Deepavali)', 'दीपावली', null],
+          ['L', 'gurpurab', 0, "Guru Nanak's Birthday (Gurpurab)", 'गुरु नानक जयंती', null],
+        ], easter, orthoEaster)
+      );
       easterOffset(-2, 'Good Friday', 'Good Friday');
-      fixed(5, 1, 'Maharashtra Day / May Day', 'Maharashtra Din / May Day', ['IN-MH', 'IN-KA']);
+      fixed(4, 14, 'Ambedkar Jayanti / Tamil New Year / Vishu', 'अम्बेडकर जयंती', ['IN-MH', 'IN-TN', 'IN-KL', 'IN-UP', 'IN-KA']);
+      fixed(5, 1, 'Maharashtra Day / May Day', 'Maharashtra Din / May Day', ['IN-MH', 'IN-KA', 'IN-TN', 'IN-WB', 'IN-KL']);
       fixed(8, 15, 'Independence Day', 'स्वतंत्रता दिवस');
       fixed(10, 2, 'Gandhi Jayanti', 'गांधी जयंती');
-      fixed(11, 1, 'Karnataka Rajyotsava', 'ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ', ['IN-KA']);
+      fixed(11, 1, 'Karnataka Rajyotsava / Haryana Day', 'ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ', ['IN-KA', 'IN-HR']);
       fixed(12, 25, 'Christmas Day', 'Christmas Day');
       break;
     }
 
-    default:
-      throw new RangeError(`Unsupported country code "${country}"`);
+    default: {
+      const world = loadWorldCatalog();
+      const cSpec = world.countries?.[country];
+      if (!cSpec) {
+        throw new RangeError(`Unsupported country code "${country}"`);
+      }
+      const yrKey = String(Y);
+      if (cSpec.years && Array.isArray(cSpec.years[yrKey])) {
+        for (const tuple of cSpec.years[yrKey]) {
+          const [dtIso, name, localName, subs] = tuple;
+          list.push(
+            makeHoliday({
+              date: dtIso,
+              name,
+              localName: localName || name,
+              country,
+              subdivisions: subs || null,
+              type: 'public',
+              rule: 'nager-verified'
+            })
+          );
+        }
+        if (Array.isArray(cSpec.years._supplementRules)) {
+          const existingDates = new Set(list.map((h) => h.date));
+          for (const sh of evaluateCatalogRules(country, Y, cSpec.years._supplementRules, easter, orthoEaster)) {
+            if (!existingDates.has(sh.date)) {
+              list.push(sh);
+            }
+          }
+        }
+      } else {
+        list.push(...evaluateCatalogRules(country, Y, cSpec.rules || [], easter, orthoEaster));
+      }
+      break;
+    }
   }
 
-  return list.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  return dedupAndSortHolidays(list);
 }

@@ -1,6 +1,6 @@
 # `shadojus-holidays-calendar` (Python Stdlib Port)
 
-Zero-dependency pure-Python (`>=3.9`) deterministic worldwide public holidays (subdivision-level), Computus, school breaks, and business-day SLA calculator across 32 countries.
+Zero-dependency pure-Python (`>=3.9`) deterministic worldwide public holidays (subdivision-level), Computus, Hijri / Hebrew / Lunisolar calendars, school breaks, and business-day SLA calculator across 243 countries & territories (402 subdivisions).
 
 ## Usage
 

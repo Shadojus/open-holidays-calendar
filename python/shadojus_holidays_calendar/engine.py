@@ -8,7 +8,9 @@ Pure-Python zero-dependency engine for Computus, statutory public holidays acros
 from __future__ import annotations
 
 import datetime
+import gzip
 import json
+import math
 import re
 import urllib.error
 import urllib.parse
@@ -19,9 +21,31 @@ from typing import Any, Callable, Sequence, Union
 DateInput = Union[str, datetime.date, datetime.datetime]
 
 ALLOWED_LIVE_HOSTS: tuple[str, ...] = (
+    "date.nager.at",
     "ferien-api.de",
     "openholidaysapi.org",
 )
+
+_WORLD_CATALOG_CACHE: dict[str, Any] | None = None
+
+
+def load_world_catalog() -> dict[str, Any]:
+    """Load and decompress bundled holidays-world.json.gz once in memory."""
+    global _WORLD_CATALOG_CACHE
+    if _WORLD_CATALOG_CACHE is not None:
+        return _WORLD_CATALOG_CACHE
+    pkg_dir = Path(__file__).resolve().parent
+    candidates = [
+        pkg_dir / "holidays-world.json.gz",
+        pkg_dir.parent.parent / "data" / "holidays-world.json.gz",
+        Path.cwd() / "data" / "holidays-world.json.gz",
+    ]
+    for p in candidates:
+        if p.is_file():
+            raw = gzip.decompress(p.read_bytes())
+            _WORLD_CATALOG_CACHE = json.loads(raw.decode("utf-8"))
+            return _WORLD_CATALOG_CACHE
+    raise FileNotFoundError("Missing bundled holidays-world.json.gz catalog")
 
 WEEKDAY_NAME_TO_INT: dict[str, int] = {
     "mon": 0, "monday": 0,
@@ -185,6 +209,102 @@ def japanese_autumnal_equinox(year: int) -> datetime.date:
     else:
         d = int(24.2488 + 0.242194 * (Y - 1980) - ((Y - 1980) // 4))
     return datetime.date(Y, 9, d)
+
+
+def _rata_die_to_date(rd: int) -> datetime.date:
+    return datetime.date.fromordinal(int(rd))
+
+
+def hijri_to_gregorian(h_year: int, h_month: int, h_day: int, use_umm_al_qura: bool = True) -> datetime.date:
+    """
+    Convert Islamic Hijri date (h_year, h_month 1..12, h_day 1..30) to Gregorian datetime.date.
+    Uses Saudi Umm al-Qura astronomical offsets (1999..2101) with deterministic Kuwaiti/Tabular fallback across 1900..2199.
+    """
+    hy, hm, hd = int(h_year), int(h_month), int(h_day)
+    tabular_rd = (
+        hd
+        + math.ceil(29.5 * (hm - 1))
+        + (hy - 1) * 354
+        + ((3 + 11 * hy) // 30)
+        + 227014
+    )
+    shift = 0
+    if use_umm_al_qura:
+        uaq = load_world_catalog().get("ummAlQuraOffsets") or {}
+        m_shift = (uaq.get(str(hy)) or {}).get(str(hm))
+        if isinstance(m_shift, int):
+            shift = m_shift
+    return _rata_die_to_date(tabular_rd + shift)
+
+
+def hijri_dates_in_year(gregorian_year: int, h_month: int, h_day: int, extra_offset_days: int = 0) -> list[datetime.date]:
+    """Return all Gregorian dates within gregorian_year on which Hijri (h_month, h_day) falls."""
+    Y = int(gregorian_year)
+    approx_hy = round((Y - 622) * 33 / 32)
+    matches: list[datetime.date] = []
+    for hy in range(approx_hy - 2, approx_hy + 3):
+        dt = hijri_to_gregorian(hy, h_month, h_day, True)
+        if extra_offset_days:
+            dt = dt + datetime.timedelta(days=int(extra_offset_days))
+        if dt.year == Y:
+            matches.append(dt)
+    return matches
+
+
+def _hebrew_elapsed_days(h_year: int) -> int:
+    months_elapsed = (235 * h_year - 234) // 19
+    parts_elapsed = 12084 + 13753 * months_elapsed
+    day = 29 * months_elapsed + (parts_elapsed // 25920)
+    if (3 * (day + 1)) % 7 < 3:
+        day += 1
+    return day
+
+
+def _rosh_hashanah_rd(h_year: int) -> int:
+    ny0 = _hebrew_elapsed_days(h_year - 1)
+    ny1 = _hebrew_elapsed_days(h_year)
+    ny2 = _hebrew_elapsed_days(h_year + 1)
+    delay = 2 if (ny2 - ny1 == 356) else (1 if (ny1 - ny0 == 382) else 0)
+    return -1373427 + ny1 + delay
+
+
+def hebrew_holidays_for_year(gregorian_year: int) -> dict[str, datetime.date]:
+    """Exact Gauss/Molad Hebrew statutory holidays for a Gregorian year (valid 1900..2199)."""
+    Y = int(gregorian_year)
+    rh_autumn = _rosh_hashanah_rd(Y + 3761)
+    pesach1 = rh_autumn - 163
+    pesach7 = pesach1 + 6
+    yom_haatzmaut = pesach1 + 20
+    iy5_dow = yom_haatzmaut % 7  # 0=Sun, 1=Mon, ..., 5=Fri, 6=Sat
+    if iy5_dow == 5:
+        yom_haatzmaut -= 1
+    elif iy5_dow == 6:
+        yom_haatzmaut -= 2
+    elif iy5_dow == 1 and Y >= 2004:
+        yom_haatzmaut += 1
+    return {
+        "pesach1": _rata_die_to_date(pesach1),
+        "pesach7": _rata_die_to_date(pesach7),
+        "yomHaAtzmaut": _rata_die_to_date(yom_haatzmaut),
+        "shavuot": _rata_die_to_date(pesach1 + 50),
+        "roshHashanah1": _rata_die_to_date(rh_autumn),
+        "roshHashanah2": _rata_die_to_date(rh_autumn + 1),
+        "yomKippur": _rata_die_to_date(rh_autumn + 9),
+        "sukkot1": _rata_die_to_date(rh_autumn + 14),
+        "simchatTorah": _rata_die_to_date(rh_autumn + 21),
+    }
+
+
+def lunar_holiday_date(gregorian_year: int, key: str, offset_days: int = 0) -> datetime.date:
+    """Resolve verified lunisolar/astronomical holiday date for 1900..2199."""
+    Y = int(gregorian_year)
+    eph = (load_world_catalog().get("ephemeris") or {}).get(str(Y)) or {}
+    mmdd = eph.get(key)
+    if not mmdd:
+        raise ValueError(f"Unsupported lunisolar ephemeris key '{key}' for year {Y}")
+    m, d = int(mmdd[:2]), int(mmdd[3:5])
+    base = datetime.date(Y, m, d)
+    return base + datetime.timedelta(days=int(offset_days)) if offset_days else base
 
 
 # ---------------------------------------------------------------------------
@@ -527,6 +647,41 @@ COUNTRY_CATALOG: dict[str, dict[str, Any]] = {
         },
     },
 }
+
+
+def _extend_country_catalog() -> None:
+    world = load_world_catalog()
+    w_countries = world.get("countries") or {}
+    locked_subs = {"DE", "AT", "CH", "GB"}
+
+    for cc, base in list(COUNTRY_CATALOG.items()):
+        w_entry = w_countries.get(cc) or {}
+        if cc not in locked_subs and w_entry.get("subdivisions"):
+            merged = dict(base["subdivisions"])
+            merged.update(w_entry["subdivisions"])
+            base["subdivisions"] = merged
+        base["nameDe"] = w_entry.get("nameDe") or base["name"]
+        base["nager"] = bool(w_entry.get("nager"))
+        base["openHolidays"] = bool(w_entry.get("openHolidays"))
+
+    for cc in sorted(k for k in w_countries.keys() if k not in COUNTRY_CATALOG):
+        w_entry = w_countries[cc]
+        js_wknd = w_entry.get("weekend") or [0, 6]
+        py_wknd = tuple(sorted(((int(d) + 6) % 7) for d in js_wknd))
+        COUNTRY_CATALOG[cc] = {
+            "code": cc,
+            "name": w_entry["name"],
+            "nameDe": w_entry.get("nameDe") or w_entry["name"],
+            "localName": w_entry.get("localName") or w_entry["name"],
+            "region": w_entry.get("region") or "World",
+            "weekend": py_wknd,
+            "nager": bool(w_entry.get("nager")),
+            "openHolidays": bool(w_entry.get("openHolidays")),
+            "subdivisions": dict(w_entry.get("subdivisions") or {}),
+        }
+
+
+_extend_country_catalog()
 
 
 def normalize_location(country_input: str, subdivision_input: str | None = None) -> tuple[str, str | None]:
@@ -1436,6 +1591,14 @@ def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
 
     elif country == "SG":
         fixed(1, 1, "New Year's Day", "New Year's Day")
+        h_list.extend(_evaluate_catalog_rules("SG", Y, [
+            ["L", "cny", 0, "Chinese New Year", "Chinese New Year", None],
+            ["L", "cny", 1, "Chinese New Year (Day 2)", "Chinese New Year (Day 2)", None],
+            ["H", 10, 1, 0, "Hari Raya Puasa (Eid al-Fitr)", "Hari Raya Puasa", None],
+            ["L", "vesak", 0, "Vesak Day", "Vesak Day", None],
+            ["H", 12, 10, 0, "Hari Raya Haji (Eid al-Adha)", "Hari Raya Haji", None],
+            ["L", "diwali", 0, "Deepavali", "Deepavali", None],
+        ], easter, ortho_easter))
         easter_offset(-2, "Good Friday", "Good Friday")
         fixed(5, 1, "Labour Day", "Labour Day")
         fixed(8, 9, "National Day", "National Day")
@@ -1443,6 +1606,15 @@ def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
 
     elif country == "KR":
         fixed(1, 1, "New Year's Day", "신정")
+        h_list.extend(_evaluate_catalog_rules("KR", Y, [
+            ["L", "cny", -1, "Lunar New Year's Eve (Seollal)", "설날 연휴", None],
+            ["L", "cny", 0, "Lunar New Year (Seollal)", "설날", None],
+            ["L", "cny", 1, "Lunar New Year Holiday", "설날 연휴", None],
+            ["L", "l0408", 0, "Buddha's Birthday", "부처님 오신 날", None],
+            ["L", "l0815", -1, "Chuseok Eve", "추석 연휴", None],
+            ["L", "l0815", 0, "Chuseok (Korean Thanksgiving)", "추석", None],
+            ["L", "l0815", 1, "Chuseok Holiday", "추석 연휴", None],
+        ], easter, ortho_easter))
         fixed(3, 1, "Independence Movement Day", "삼일절")
         fixed(5, 5, "Children's Day", "어린이날")
         fixed(6, 6, "Memorial Day", "현충일")
@@ -1452,19 +1624,148 @@ def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
         fixed(12, 25, "Christmas Day", "기독탄신일")
 
     elif country == "IN":
+        fixed(1, 14, "Makar Sankranti / Pongal", "पोंगल / मकर संक्रांति", ["IN-TN", "IN-GJ", "IN-KA", "IN-TG"])
         fixed(1, 26, "Republic Day", "गणतंत्र दिवस")
+        h_list.extend(_evaluate_catalog_rules("IN", Y, [
+            ["L", "shivaratri", 0, "Maha Shivaratri", "महाशिवरात्रि", ["IN-MH", "IN-UP", "IN-GJ", "IN-KA", "IN-KL", "IN-TG", "IN-HR"]],
+            ["L", "holi", 0, "Holi", "होली", None],
+            ["H", 10, 1, 0, "Id-ul-Fitr (Eid al-Fitr)", "ईद-उल-फ़ित्र", None],
+            ["L", "vesak", 0, "Buddha Purnima", "बुद्ध पूर्णिमा", None],
+            ["H", 12, 10, 0, "Id-ul-Zuha (Bakrid / Eid al-Adha)", "ईद-उल-ज़ुहा (बकरीद)", None],
+            ["H", 1, 10, 0, "Muharram (Ashura)", "मुहर्रम", None],
+            ["H", 3, 12, 0, "Milad-un-Nabi (Prophet's Birthday)", "मिलाद-उन-नबी", None],
+            ["L", "dashain", 0, "Dussehra (Vijaya Dashami)", "दशहरा (विजयादशमी)", None],
+            ["L", "diwali", 0, "Diwali (Deepavali)", "दीपावली", None],
+            ["L", "gurpurab", 0, "Guru Nanak's Birthday (Gurpurab)", "गुरु नानक जयंती", None],
+        ], easter, ortho_easter))
         easter_offset(-2, "Good Friday", "Good Friday")
-        fixed(5, 1, "Maharashtra Day / May Day", "Maharashtra Din / May Day", ["IN-MH", "IN-KA"])
+        fixed(4, 14, "Ambedkar Jayanti / Tamil New Year / Vishu", "अम्बेडकर जयंती", ["IN-MH", "IN-TN", "IN-KL", "IN-UP", "IN-KA"])
+        fixed(5, 1, "Maharashtra Day / May Day", "Maharashtra Din / May Day", ["IN-MH", "IN-KA", "IN-TN", "IN-WB", "IN-KL"])
         fixed(8, 15, "Independence Day", "स्वतंत्रता दिवस")
         fixed(10, 2, "Gandhi Jayanti", "गांधी जयंती")
-        fixed(11, 1, "Karnataka Rajyotsava", "ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ", ["IN-KA"])
+        fixed(11, 1, "Karnataka Rajyotsava / Haryana Day", "ಕನ್ನಡ ರಾಜ್ಯೋತ್ಸವ", ["IN-KA", "IN-HR"])
         fixed(12, 25, "Christmas Day", "Christmas Day")
 
     else:
-        raise ValueError(f"Unsupported country code '{country}'")
+        world = load_world_catalog()
+        c_spec = (world.get("countries") or {}).get(country)
+        if not c_spec:
+            raise ValueError(f"Unsupported country code '{country}'")
+        yr_key = str(Y)
+        years_map = c_spec.get("years") or {}
+        if yr_key in years_map and isinstance(years_map[yr_key], list):
+            for tup in years_map[yr_key]:
+                dt_iso = tup[0]
+                name = tup[1]
+                local_name = tup[2] if len(tup) > 2 and tup[2] else name
+                subs = tup[3] if len(tup) > 3 else None
+                h_list.append(
+                    _make_holiday(
+                        date_str=dt_iso,
+                        name=name,
+                        local_name=local_name,
+                        country=country,
+                        subdivisions=subs,
+                        rule="nager-verified",
+                    )
+                )
+            supp = years_map.get("_supplementRules")
+            if isinstance(supp, list):
+                existing_dates = {h["date"] for h in h_list}
+                for sh in _evaluate_catalog_rules(country, Y, supp, easter, ortho_easter):
+                    if sh["date"] not in existing_dates:
+                        h_list.append(sh)
+        else:
+            h_list.extend(_evaluate_catalog_rules(country, Y, c_spec.get("rules") or [], easter, ortho_easter))
 
-    h_list.sort(key=lambda x: (x["date"], x["name"]))
-    return h_list
+    seen: set[str] = set()
+    deduped: list[dict[str, Any]] = []
+    for h in h_list:
+        sub_key = ",".join(h["subdivisions"]) if h.get("subdivisions") else "*"
+        k = f"{h['date']}|{h['name']}|{sub_key}"
+        if k in seen:
+            continue
+        seen.add(k)
+        deduped.append(h)
+    deduped.sort(key=lambda x: (x["date"], x["name"]))
+    return deduped
+
+
+def _evaluate_catalog_rules(
+    country: str,
+    Y: int,
+    rules: Sequence[Sequence[Any]],
+    easter: datetime.date,
+    ortho_easter: datetime.date,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    heb_cache: dict[str, datetime.date] | None = None
+    js_dow_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+    for r in rules:
+        kind = r[0]
+        if kind == "F":
+            _, m, d, name, local_name, subs = r[0], int(r[1]), int(r[2]), r[3], r[4], (r[5] if len(r) > 5 else None)
+            try:
+                dt = datetime.date(Y, m, d)
+            except ValueError:
+                continue
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"fixed:{m:02d}-{d:02d}"))
+        elif kind == "FS":
+            _, m, d, name, local_name, subs = r[0], int(r[1]), int(r[2]), r[3], r[4], (r[5] if len(r) > 5 else None)
+            dt = datetime.date(Y, m, d)
+            base_rule = f"fixed:{m:02d}-{d:02d}"
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=base_rule))
+            if dt.weekday() == 6:  # Sunday -> Monday Observed
+                obs = dt + datetime.timedelta(days=1)
+                out.append(_make_holiday(obs.isoformat(), f"{name} (Observed)", f"{local_name or name} (Observed)", country, subs, rule=f"{base_rule} (Sun->Mon)"))
+        elif kind == "FO":
+            _, m, d, name, local_name, subs = r[0], int(r[1]), int(r[2]), r[3], r[4], (r[5] if len(r) > 5 else None)
+            dt = datetime.date(Y, m, d)
+            base_rule = f"fixed:{m:02d}-{d:02d}"
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=base_rule))
+            if dt.weekday() == 5:  # Saturday -> Friday
+                obs = dt - datetime.timedelta(days=1)
+                out.append(_make_holiday(obs.isoformat(), f"{name} (Observed)", f"{local_name or name} (Observed)", country, subs, rule=f"observed_fri:{m:02d}-{d:02d}"))
+            elif dt.weekday() == 6:  # Sunday -> Monday
+                obs = dt + datetime.timedelta(days=1)
+                out.append(_make_holiday(obs.isoformat(), f"{name} (Observed)", f"{local_name or name} (Observed)", country, subs, rule=f"observed_mon:{m:02d}-{d:02d}"))
+        elif kind in ("E", "O"):
+            _, offset, name, local_name, subs = r[0], int(r[1]), r[2], r[3], (r[4] if len(r) > 4 else None)
+            base = ortho_easter if kind == "O" else easter
+            prefix = "orthodox_easter" if kind == "O" else "easter"
+            sign = f"+{offset}" if offset >= 0 else f"{offset}"
+            dt = base + datetime.timedelta(days=offset)
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=prefix if offset == 0 else f"{prefix}{sign}"))
+        elif kind == "N":
+            _, m, js_w, n, name, local_name, subs = r[0], int(r[1]), int(r[2]), int(r[3]), r[4], r[5], (r[6] if len(r) > 6 else None)
+            py_w = (js_w + 6) % 7
+            dt = nth_weekday(Y, m, py_w, n)
+            n_label = "last" if n == -1 else f"{n}th"
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"nth_weekday:{m}:{n_label}_{js_dow_names[js_w]}"))
+        elif kind == "A":
+            _, m, d, js_w, name, local_name, subs = r[0], int(r[1]), int(r[2]), int(r[3]), r[4], r[5], (r[6] if len(r) > 6 else None)
+            py_w = (js_w + 6) % 7
+            dt = weekday_on_or_after(Y, m, d, py_w)
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"{js_dow_names[js_w].lower()}_on_or_after:{m:02d}-{d:02d}"))
+        elif kind == "H":
+            _, hm, hd, offset, name, local_name, subs = r[0], int(r[1]), int(r[2]), int(r[3]), r[4], r[5], (r[6] if len(r) > 6 else None)
+            for dt in hijri_dates_in_year(Y, hm, hd, offset):
+                off_str = (f"+{offset}" if offset > 0 else f"{offset}") if offset else ""
+                out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"hijri:{hm:02d}-{hd:02d}{off_str}"))
+        elif kind == "L":
+            _, key, offset, name, local_name, subs = r[0], str(r[1]), int(r[2]), r[3], r[4], (r[5] if len(r) > 5 else None)
+            dt = lunar_holiday_date(Y, key, offset)
+            off_str = (f"+{offset}" if offset > 0 else f"{offset}") if offset else ""
+            out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"lunar:{key}{off_str}"))
+        elif kind == "HEB":
+            _, key, name, local_name, subs = r[0], str(r[1]), r[2], r[3], (r[4] if len(r) > 4 else None)
+            if heb_cache is None:
+                heb_cache = hebrew_holidays_for_year(Y)
+            dt = heb_cache.get(key)
+            if dt is not None:
+                out.append(_make_holiday(dt.isoformat(), name, local_name or name, country, subs, rule=f"hebrew:{key}"))
+    return out
 
 
 def list_countries() -> list[dict[str, Any]]:
@@ -1566,11 +1867,11 @@ def is_business_day(
     d: DateInput,
     country: str,
     subdivision: str | None = None,
-    weekend: tuple[int, ...] = (5, 6),
+    weekend: tuple[int, ...] | None = None,
 ) -> bool:
     """
     Determine if a given date is a business day (neither a weekend day nor a statutory holiday).
-    weekend: tuple of weekday indices (0=Monday, ..., 5=Saturday, 6=Sunday). Defaults to (5, 6).
+    weekend: tuple of weekday indices (0=Monday, ..., 5=Saturday, 6=Sunday). Defaults to country's statutory weekend.
     """
     dt = parse_date(d)
     country_code, sub_code = normalize_location(country, subdivision)
@@ -1584,7 +1885,7 @@ def next_business_day(
     d: DateInput,
     country: str,
     subdivision: str | None = None,
-    weekend: tuple[int, ...] = (5, 6),
+    weekend: tuple[int, ...] | None = None,
     include_today: bool = False,
 ) -> str:
     """
@@ -1606,7 +1907,7 @@ def add_business_days(
     days: int,
     country: str,
     subdivision: str | None = None,
-    weekend: tuple[int, ...] = (5, 6),
+    weekend: tuple[int, ...] | None = None,
 ) -> str:
     """
     Add (or subtract) N business days to/from start date.
@@ -1640,7 +1941,7 @@ def business_days_between(
     country: str,
     subdivision: str | None = None,
     inclusive: bool = False,
-    weekend: tuple[int, ...] = (5, 6),
+    weekend: tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
     """
     Count business days, weekend days, and statutory holidays between start_date and end_date.
@@ -1896,12 +2197,14 @@ def assert_allowed_url(url_str: str) -> urllib.parse.ParseResult:
 def _normalize_openholidays_payload(
     payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
 ) -> list[dict[str, Any]]:
+    world = load_world_catalog()
+    mapped_sub = (world.get("ohSubAliasMap") or {}).get(subdivision, subdivision) if subdivision else None
     results = []
     for item in payload:
         if not isinstance(item, dict):
             continue
         subs = [s.get("code") for s in (item.get("subdivisions") or []) if isinstance(s, dict) and s.get("code")]
-        if subdivision and not item.get("nationwide") and subs and subdivision not in subs:
+        if subdivision and not item.get("nationwide") and subs and (subdivision not in subs and mapped_sub not in subs):
             continue
         start_raw = str(item.get("startDate") or item.get("start") or "")[:10]
         end_raw = str(item.get("endDate") or item.get("end") or start_raw)[:10]
@@ -1942,19 +2245,27 @@ def fetch_openholidays_live(
     country_code, sub_code = normalize_location(country, subdivision)
     Y = int(year)
     lang = language_iso_code.strip().upper() or "EN"
+    world = load_world_catalog()
+    valid_oh_subs = (world.get("ohValidSubs") or {}).get(country_code) or []
+    mapped_sub = (world.get("ohSubAliasMap") or {}).get(sub_code, sub_code) if sub_code else None
     url = (
         f"https://openholidaysapi.org/{ep}?countryIsoCode={urllib.parse.quote(country_code)}"
         f"&validFrom={Y:04d}-01-01&validTo={Y:04d}-12-31&languageIsoCode={urllib.parse.quote(lang)}"
     )
-    if sub_code:
-        url += f"&subdivisionCode={urllib.parse.quote(sub_code)}"
+    if mapped_sub and (not valid_oh_subs or mapped_sub in valid_oh_subs or sub_code in valid_oh_subs):
+        if mapped_sub in valid_oh_subs:
+            url += f"&subdivisionCode={urllib.parse.quote(mapped_sub)}"
+        elif sub_code and not valid_oh_subs:
+            pass
+        elif sub_code:
+            url += f"&subdivisionCode={urllib.parse.quote(sub_code)}"
     assert_allowed_url(url)
     if fetch_fn is not None:
         body = fetch_fn(url)
     else:
         req = urllib.request.Request(
             url,
-            headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
+            headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
         )
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             body = resp.read()
@@ -1962,6 +2273,62 @@ def fetch_openholidays_live(
     if not isinstance(data, list):
         raise ValueError("Expected openholidaysapi.org response to be a JSON array")
     return _normalize_openholidays_payload(data, country_code, sub_code, Y)
+
+
+def fetch_nager_holidays_live(
+    country: str = "DE",
+    subdivision: str | None = None,
+    year: int = 2026,
+    timeout_sec: float = 15.0,
+    fetch_fn: Callable[[str], bytes] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch live public holidays from allowlisted date.nager.at with offline fallback."""
+    country_code, sub_code = normalize_location(country, subdivision)
+    Y = int(year)
+    authoritative = {"DE", "AT", "CH", "GB", "US", "JP"}
+    if COUNTRY_CATALOG[country_code].get("nager"):
+        url = f"https://date.nager.at/api/v3/PublicHolidays/{Y}/{urllib.parse.quote(country_code)}"
+        assert_allowed_url(url)
+        try:
+            if fetch_fn is not None:
+                body = fetch_fn(url)
+            else:
+                req = urllib.request.Request(
+                    url,
+                    headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
+                )
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    body = resp.read()
+            data = json.loads(body.decode("utf-8"))
+            if isinstance(data, list) and data:
+                if country_code in authoritative:
+                    return holidays_for_year(country_code, year=Y, subdivision=sub_code)
+                out = []
+                for item in data:
+                    if not isinstance(item, dict):
+                        continue
+                    subs = item.get("counties") if isinstance(item.get("counties"), list) and item.get("counties") else None
+                    nationwide = not bool(subs)
+                    if not nationwide and sub_code and sub_code not in subs:
+                        continue
+                    if not nationwide and not sub_code:
+                        continue
+                    out.append({
+                        "date": str(item.get("date") or "")[:10],
+                        "name": str(item.get("name") or item.get("localName") or "Public Holiday"),
+                        "localName": str(item.get("localName") or item.get("name") or "Public Holiday"),
+                        "country": country_code,
+                        "subdivision": sub_code,
+                        "subdivisions": list(subs) if subs else None,
+                        "nationwide": nationwide,
+                        "type": "public",
+                        "rule": "nager-live",
+                    })
+                if out:
+                    return out
+        except Exception:
+            pass
+    return holidays_for_year(country_code, year=Y, subdivision=sub_code)
 
 
 def school_holidays(

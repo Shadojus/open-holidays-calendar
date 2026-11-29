@@ -30,7 +30,7 @@ Usage:
   open-holidays-calendar <command> [options]
 
 Commands:
-  countries                                       List all 32 supported countries & subdivisions
+  countries                                       List all 243 supported countries & subdivisions
   holidays <country> [year] [--subdivision CODE]  List statutory public holidays for a country/year
   check <date> <country> [--subdivision CODE]     Check whether a date is a holiday or business day
   between <start> <end> <country> [--subdivision] Calculate net business days between two dates

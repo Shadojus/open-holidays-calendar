@@ -1,19 +1,37 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "2.0.0",
   "package": "@shadojus/open-holidays-calendar",
-  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "generatedAt": "2026-11-29T00:00:00.000Z",
   "allowedLiveHosts": [
+    "date.nager.at",
     "ferien-api.de",
     "openholidaysapi.org"
   ],
   "sources": [
     {
       "id": "computus-meeus-butcher",
-      "name": "Meeus/Jones/Butcher Gregorian & Julian Computus",
+      "name": "Meeus/Jones/Butcher Gregorian & Julian Computus + Chapter 49 Lunar Phases",
       "type": "algorithmic",
       "license": "Public Domain",
       "url": "https://en.wikipedia.org/wiki/Date_of_Easter#Anonymous_Gregorian_algorithm",
-      "description": "Exact deterministic algorithm for Gregorian Easter Sunday (valid for all Gregorian calendar years) and Julian Easter Sunday converted to Gregorian calendar dates."
+      "description": "Exact deterministic algorithms for Gregorian Easter Sunday, Julian/Orthodox Easter Sunday, and astronomical lunisolar phases (1900-2199)."
+    },
+    {
+      "id": "hijri-hebrew-ephemeris",
+      "name": "Umm-al-Qura / Kuwaiti Hijri & Gauss/Molad Hebrew Statutory Calendars",
+      "type": "algorithmic",
+      "license": "Public Domain",
+      "url": "https://en.wikipedia.org/wiki/Tabular_Islamic_calendar",
+      "description": "Deterministic Islamic Hijri (Eid al-Fitr, Eid al-Adha, Muharram, Mawlid) and exact Gauss/Molad Hebrew calendar (Pesach, Yom HaAtzmaut, Shavuot, Rosh Hashanah, Yom Kippur, Sukkot) across 1900-2199."
+    },
+    {
+      "id": "nager-date-worldwide",
+      "name": "Nager.Date Worldwide Public Holidays API & Dataset (204 Countries)",
+      "type": "live-and-seed",
+      "license": "MIT / Public Statutory Schedules",
+      "url": "https://date.nager.at/api/v3/PublicHolidays/{year}/{countryCode}",
+      "allowedHost": "date.nager.at",
+      "description": "Worldwide statutory public holidays and regional county/subdivision applicability across 204 countries & territories, bundled offline in data/holidays-world.json.gz with inferred multi-century rules and optional live HTTPS refresh."
     },
     {
       "id": "de-feiertagsgesetze",
@@ -37,7 +55,7 @@
       "type": "statutory",
       "license": "Public Domain (Official Federal Chancellery Texts)",
       "url": "https://www.bj.admin.ch/",
-      "description": "Statutory public holidays across Swiss Cantons including CH-ZH, CH-BE, CH-GE, CH-TI, CH-VD, CH-VS, CH-ZG, CH-LU, CH-BS, CH-SG, CH-AG."
+      "description": "Statutory public holidays across all 26 Swiss Cantons (CH-ZH through CH-JU)."
     },
     {
       "id": "us-usc-title5-6103",
@@ -45,7 +63,7 @@
       "type": "statutory",
       "license": "Public Domain (17 U.S.C. § 105)",
       "url": "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/",
-      "description": "11 U.S. federal statutory holidays with Friday/Monday weekend observance shifting rules and major state holidays."
+      "description": "11 U.S. federal statutory holidays with Friday/Monday weekend observance shifting rules and state holidays across all 50 states + DC."
     },
     {
       "id": "jp-Cabinet-Holiday-Act",
@@ -65,13 +83,13 @@
       "description": "Kultusministerkonferenz (KMK) school vacation schedules across all 16 German Bundesländer, bundled offline in data/seed.json with optional live HTTPS refresh."
     },
     {
-      "id": "openholidays-eu",
-      "name": "OpenHolidays API European School & Public Holiday Reference",
-      "type": "reference",
+      "id": "openholidays-global",
+      "name": "OpenHolidays API School & Public Holiday Reference (36 Countries)",
+      "type": "live-and-seed",
       "license": "CC BY 4.0 / Public Domain",
       "url": "https://openholidaysapi.org/",
       "allowedHost": "openholidaysapi.org",
-      "description": "Reference schema and cross-border school break dates for AT, CH, FR, NL, BE, PL."
+      "description": "Official school break schedules across 36 supported countries and their subdivisions."
     }
   ]
 }

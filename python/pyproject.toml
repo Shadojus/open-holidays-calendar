@@ -23,4 +23,4 @@ where = ["."]
 include = ["shadojus_holidays_calendar*"]
 
 [tool.setuptools.package-data]
-shadojus_holidays_calendar = ["seed.json"]
+shadojus_holidays_calendar = ["seed.json", "holidays-world.json.gz"]

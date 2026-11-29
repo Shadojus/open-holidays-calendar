@@ -2,7 +2,8 @@
 shadojus-holidays-calendar
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 Pure-Python zero-dependency library for statutory public holidays, Computus,
-school breaks, and business-day SLA calculations across 30+ countries.
+Hijri / Hebrew / Lunisolar calendars, school breaks, and business-day SLA calculations
+across 243 countries & territories (402 subdivisions).
 """
 
 from .engine import (
@@ -11,9 +12,13 @@ from .engine import (
     add_business_days,
     assert_allowed_url,
     business_days_between,
+    fetch_nager_holidays_live,
     fetch_openholidays_live,
     generate_country_holidays,
     gregorian_easter,
+    hebrew_holidays_for_year,
+    hijri_dates_in_year,
+    hijri_to_gregorian,
     holidays_for_year,
     is_business_day,
     is_holiday,
@@ -21,6 +26,8 @@ from .engine import (
     japanese_vernal_equinox,
     list_countries,
     load_seed_json,
+    load_world_catalog,
+    lunar_holiday_date,
     next_business_day,
     normalize_location,
     nth_weekday,
@@ -33,16 +40,20 @@ from .engine import (
     weekday_on_or_after,
 )
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 __all__ = [
     "ALLOWED_LIVE_HOSTS",
     "COUNTRY_CATALOG",
     "add_business_days",
     "assert_allowed_url",
     "business_days_between",
+    "fetch_nager_holidays_live",
     "fetch_openholidays_live",
     "generate_country_holidays",
     "gregorian_easter",
+    "hebrew_holidays_for_year",
+    "hijri_dates_in_year",
+    "hijri_to_gregorian",
     "holidays_for_year",
     "is_business_day",
     "is_holiday",
@@ -50,6 +61,8 @@ __all__ = [
     "japanese_vernal_equinox",
     "list_countries",
     "load_seed_json",
+    "load_world_catalog",
+    "lunar_holiday_date",
     "next_business_day",
     "normalize_location",
     "nth_weekday",

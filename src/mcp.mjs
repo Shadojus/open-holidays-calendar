@@ -29,7 +29,7 @@ export const MCP_TOOLS = [
   {
     name: 'list_countries',
     description:
-      'List all 32 supported countries and their subdivision codes (including all 16 German Bundesländer, 9 Austrian states, 26 Swiss cantons, UK nations, US states).',
+      'List all 243 supported countries & territories and their 402 subdivision codes (including all 197 sovereign states, 16 German Bundesländer, 9 Austrian states, 26 Swiss cantons, UK nations, US states).',
     inputSchema: {
       type: 'object',
       properties: {},
