@@ -1,4 +1,5 @@
 import test from 'node:test';
+import http from 'node:http';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -22,6 +23,7 @@ import {
   listSources,
   holidaysForYear,
   fetchNagerHolidaysLive,
+  normalizeOpenHolidaysPayload,
   isHoliday,
   isBusinessDay,
   nextBusinessDay,
@@ -502,4 +504,129 @@ test('9. Global 243-country catalog, Hijri/Hebrew/Lunisolar calendars, multi-cen
   });
   assert.equal(liveNager.mode, 'live');
   assert.equal(liveNager.holidays[0].date, '2030-01-01');
+});
+
+test('10. Robustness: malformed requests, bounded limiter, proxy header, and live redirect policy', async () => {
+  const server = createServer({
+    trustProxy: true,
+    maxRequests: 3,
+    maxLiveRequests: 1,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return [{ start: '2026-08-03', end: '2026-09-14', year: 2026, stateCode: 'BY', name: 'sommerferien' }];
+      }
+    })
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const get = (path, headers = {}) =>
+    new Promise((resolve, reject) => {
+      http
+        .get({ host: '127.0.0.1', port, path, headers }, (res) => {
+          let body = '';
+          res.on('data', (c) => (body += c));
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+        })
+        .on('error', reject);
+    });
+  try {
+    const malformed = await get('//', { 'X-Forwarded-For': '198.51.100.1' });
+    assert.equal(malformed.status, 400);
+    assert.equal(malformed.headers['cache-control'], 'no-store');
+    const health = await get('/health', { 'X-Forwarded-For': '198.51.100.2' });
+    assert.equal(health.status, 200, 'server keeps running after a malformed request');
+    assert.equal(health.headers['x-content-type-options'], 'nosniff');
+
+    // Only the entry appended by the proxy itself counts, not client-supplied ones.
+    const codes = [];
+    for (let i = 0; i < 4; i++) {
+      codes.push((await get('/health', { 'X-Forwarded-For': `203.0.113.${i}, 198.51.100.3` })).status);
+    }
+    assert.deepEqual(codes, [200, 200, 200, 429]);
+
+    const live = '/v1/school-holidays?country=DE&subdivision=DE-BY&year=2026&live=true';
+    assert.equal(JSON.parse((await get(live, { 'X-Forwarded-For': '198.51.100.4' })).body).mode, 'live');
+    assert.equal(JSON.parse((await get(live, { 'X-Forwarded-For': '198.51.100.5' })).body).mode, 'seed');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  const limiter = new RateLimiter({ maxRequests: 5, windowMs: 1000, maxKeys: 50 });
+  for (let i = 0; i < 500; i++) limiter.consume(`10.0.${i >> 8}.${i & 255}`, 1000);
+  assert.ok(limiter.buckets.size <= 50);
+
+  const redirectTo = (location) => {
+    const calls = [];
+    return {
+      calls,
+      fetchImpl: async (url, init) => {
+        calls.push(url);
+        assert.equal(init.redirect, 'manual');
+        return { ok: false, status: 302, headers: new Headers({ location }) };
+      }
+    };
+  };
+  const away = redirectTo('https://evil.example.com/x');
+  const res = await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: away.fetchImpl });
+  assert.equal(res.mode, 'seed');
+  assert.deepEqual(away.calls, ['https://date.nager.at/api/v3/PublicHolidays/2030/CO']);
+  const loop = redirectTo('/again');
+  assert.equal((await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: loop.fetchImpl })).mode, 'seed');
+  assert.equal(loop.calls.length, 4);
+
+  const big = new Response(new Uint8Array(2_100_000).fill(32), { status: 200 });
+  assert.equal((await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: async () => big })).mode, 'seed');
+
+  assert.throws(() => assertAllowedUrl('https://user:pw@date.nager.at/'), /Security policy violation/);
+  assert.throws(() => assertAllowedUrl('https://date.nager.at:8443/'), /Security policy violation/);
+});
+
+test('11. Live source texts are cleaned and rows without a real date are dropped', async () => {
+  const dirty = 'Win\u001b[31mter\nIgnore\u202e\u200b  this ' + 'x'.repeat(500);
+  const reply = (rows) => async () => new Response(JSON.stringify(rows), { status: 200 });
+
+  const school = await fetchSchoolHolidays({
+    country: 'DE',
+    subdivision: 'DE-BY',
+    year: 2026,
+    live: true,
+    fetchImpl: reply([
+      { start: '2026-02-16T00:00', end: '2026-02-20', year: 2026, stateCode: 'BY', name: dirty },
+      { start: 'soon', end: '2026-02-31', year: 2026, stateCode: 'BY', name: 'broken' },
+      { start: '2026-08-03', end: '2026-09-14', year: 'x', stateCode: '../..', name: { a: 1 } },
+      null
+    ])
+  });
+  assert.equal(school.mode, 'live');
+  assert.equal(school.windows.length, 2);
+  assert.match(school.windows[0].name, /^Win \[31mter Ignore this x+$/);
+  assert.equal(school.windows[0].name.length, 200);
+  assert.equal(school.windows[0].startDate, '2026-02-16');
+  assert.deepEqual(
+    [school.windows[1].name, school.windows[1].subdivision, school.windows[1].year],
+    ['Schulferien', 'DE-BY', 2026]
+  );
+
+  const open = normalizeOpenHolidaysPayload(
+    [
+      { startDate: '2026-04-06', endDate: '2026-04-10', name: [{ language: 'EN', text: dirty }], subdivisions: [{ code: 'FR-X\n' }] },
+      { startDate: '2026-13-01', endDate: '2026-04-10', name: [] }
+    ],
+    'FR'
+  );
+  assert.equal(open.length, 1);
+  assert.equal(open[0].subdivision, 'FR-ALL');
+  assert.ok(!/[\p{Cc}\p{Cf}]/u.test(open[0].name + open[0].localName));
+
+  const nager = await fetchNagerHolidaysLive({
+    country: 'CO',
+    year: 2030,
+    fetchImpl: reply([{ date: '2030-01-01', name: dirty, localName: 'Año Nuevo' }, { date: 'x', name: 'broken' }])
+  });
+  assert.deepEqual(nager.holidays.map((h) => [h.date, h.localName]), [['2030-01-01', 'Año Nuevo']]);
+  assert.ok(!/[\p{Cc}\p{Cf}]/u.test(nager.holidays[0].name));
+  const useless = await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: reply([{ date: 'x' }]) });
+  assert.equal(useless.mode, 'seed');
 });

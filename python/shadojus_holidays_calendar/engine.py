@@ -12,6 +12,7 @@ import gzip
 import json
 import math
 import re
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -772,6 +773,7 @@ def _apply_next_weekday_substitute(holidays: list[dict[str, Any]], country: str)
 
 # Cache for generated raw holidays per country+year
 _YEAR_HOLIDAY_CACHE: dict[str, list[dict[str, Any]]] = {}
+MAX_YEAR_CACHE_ENTRIES = 1024
 
 
 def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
@@ -1798,6 +1800,8 @@ def holidays_for_year(
     country_code, sub_code = normalize_location(country, subdivision)
     cache_key = f"{country_code}:{year}"
     if cache_key not in _YEAR_HOLIDAY_CACHE:
+        if len(_YEAR_HOLIDAY_CACHE) >= MAX_YEAR_CACHE_ENTRIES:
+            _YEAR_HOLIDAY_CACHE.pop(next(iter(_YEAR_HOLIDAY_CACHE)), None)
         _YEAR_HOLIDAY_CACHE[cache_key] = generate_country_holidays(country_code, year)
     raw = _YEAR_HOLIDAY_CACHE[cache_key]
 
@@ -2158,20 +2162,62 @@ def synthesize_school_holidays(country: str, subdivision: str | None, year: int)
     ]
 
 
+_MAX_LIVE_TEXT_LENGTH = 200
+_LIVE_REGION_CODE = re.compile(r"[A-Z0-9]{1,4}(-[A-Z0-9]{1,8}){0,3}")
+
+
+def _live_text(value: Any, fallback: str) -> str:
+    """Single short line without control, zero-width or text-direction characters."""
+    if not isinstance(value, str):
+        return fallback
+    chars = []
+    for ch in value:
+        category = unicodedata.category(ch)
+        if category in ("Cc", "Zl", "Zp"):
+            chars.append(" ")
+        elif category not in ("Cf", "Co", "Cs"):
+            chars.append(ch)
+    text = re.sub(r" {2,}", " ", "".join(chars)).strip()
+    return text[:_MAX_LIVE_TEXT_LENGTH] or fallback
+
+
+def _live_date(value: Any) -> str | None:
+    """``YYYY-MM-DD`` prefix of a live date field, or None when it is not a real calendar date."""
+    day = str(value or "")[:10]
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        return None
+    try:
+        return datetime.date.fromisoformat(day).isoformat()
+    except ValueError:
+        return None
+
+
+def _live_region_codes(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return [code for code in values if isinstance(code, str) and _LIVE_REGION_CODE.fullmatch(code)]
+
+
 def _normalize_ferien_api_payload(
     payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
 ) -> list[dict[str, Any]]:
     results = []
     for item in payload:
-        sc = f"DE-{str(item.get('stateCode', '')).upper()}" if item.get("stateCode") else subdivision
-        start_raw = str(item.get("start") or item.get("startDate") or "")[:10]
-        end_raw = str(item.get("end") or item.get("endDate") or "")[:10]
-        raw_name = str(item.get("name") or "Schulferien")
-        pretty = raw_name[0].upper() + raw_name[1:] if raw_name else "Schulferien"
+        if not isinstance(item, dict):
+            continue
+        start_raw = _live_date(item.get("start") or item.get("startDate"))
+        end_raw = _live_date(item.get("end") or item.get("endDate"))
+        if not start_raw or not end_raw:
+            continue
+        codes = _live_region_codes([f"DE-{str(item.get('stateCode') or '').upper()}"])
+        sc = codes[0] if codes else subdivision
+        raw_name = _live_text(item.get("name"), "Schulferien")
+        pretty = raw_name[0].upper() + raw_name[1:]
+        item_year = str(item.get("year") or "")
         results.append({
             "country": country,
             "subdivision": sc,
-            "year": int(item.get("year") or year),
+            "year": int(item_year) if re.fullmatch(r"[0-9]{1,4}", item_year) else year,
             "name": pretty,
             "localName": pretty.split()[0],
             "startDate": start_raw,
@@ -2186,12 +2232,42 @@ def assert_allowed_url(url_str: str) -> urllib.parse.ParseResult:
     parsed = urllib.parse.urlparse(url_str)
     if parsed.scheme.lower() != "https":
         raise ValueError(f"Security policy violation: only HTTPS URLs are allowed (got {parsed.scheme})")
-    host = parsed.netloc.lower().split(":")[0]
+    if parsed.username or parsed.password or parsed.port:
+        raise ValueError("Security policy violation: credentials and custom ports are not allowed in live URLs")
+    host = (parsed.hostname or "").lower()
     if host not in ALLOWED_LIVE_HOSTS:
         raise ValueError(
             f"Security policy violation: host '{host}' is not in ALLOWED_LIVE_HOSTS ({', '.join(ALLOWED_LIVE_HOSTS)})"
         )
     return parsed
+
+
+MAX_LIVE_RESPONSE_BYTES = 2_000_000
+
+
+class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect hop against the live host allowlist."""
+
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        assert_allowed_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_live_bytes(url: str, timeout_sec: float) -> bytes:
+    """GET an allowlisted URL with checked redirects and a bounded response size."""
+    assert_allowed_url(url)
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
+    )
+    opener = urllib.request.build_opener(_AllowlistedRedirectHandler())
+    with opener.open(req, timeout=timeout_sec) as resp:
+        body = resp.read(MAX_LIVE_RESPONSE_BYTES + 1)
+    if len(body) > MAX_LIVE_RESPONSE_BYTES:
+        raise ValueError("Live response exceeds size limit")
+    return body
 
 
 def _normalize_openholidays_payload(
@@ -2203,24 +2279,27 @@ def _normalize_openholidays_payload(
     for item in payload:
         if not isinstance(item, dict):
             continue
-        subs = [s.get("code") for s in (item.get("subdivisions") or []) if isinstance(s, dict) and s.get("code")]
+        raw_subs = item.get("subdivisions")
+        subs = _live_region_codes([s.get("code") for s in raw_subs if isinstance(s, dict)]) if isinstance(raw_subs, list) else []
         if subdivision and not item.get("nationwide") and subs and (subdivision not in subs and mapped_sub not in subs):
             continue
-        start_raw = str(item.get("startDate") or item.get("start") or "")[:10]
-        end_raw = str(item.get("endDate") or item.get("end") or start_raw)[:10]
+        start_raw = _live_date(item.get("startDate") or item.get("start"))
+        end_raw = _live_date(item.get("endDate") or item.get("end") or start_raw)
+        if not start_raw or not end_raw:
+            continue
         names = item.get("name")
         if isinstance(names, list) and names:
             en_entry = next((n for n in names if isinstance(n, dict) and n.get("language") == "EN"), names[0])
             loc_entry = next((n for n in names if isinstance(n, dict) and n.get("language") == country), names[0])
-            name_text = str(en_entry.get("text") or "School Holiday") if isinstance(en_entry, dict) else "School Holiday"
-            local_text = str(loc_entry.get("text") or name_text) if isinstance(loc_entry, dict) else name_text
+            name_text = _live_text(en_entry.get("text"), "School Holiday") if isinstance(en_entry, dict) else "School Holiday"
+            local_text = _live_text(loc_entry.get("text"), name_text) if isinstance(loc_entry, dict) else name_text
         else:
-            name_text = str(names or "School Holiday")
+            name_text = _live_text(names, "School Holiday")
             local_text = name_text
         results.append({
             "country": country,
             "subdivision": subdivision or (subs[0] if subs else f"{country}-ALL"),
-            "year": int(start_raw[:4]) if len(start_raw) >= 4 and start_raw[:4].isdigit() else year,
+            "year": int(start_raw[:4]),
             "name": name_text,
             "localName": local_text,
             "startDate": start_raw,
@@ -2263,12 +2342,7 @@ def fetch_openholidays_live(
     if fetch_fn is not None:
         body = fetch_fn(url)
     else:
-        req = urllib.request.Request(
-            url,
-            headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
-        )
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            body = resp.read()
+        body = _fetch_live_bytes(url, timeout_sec)
     data = json.loads(body.decode("utf-8"))
     if not isinstance(data, list):
         raise ValueError("Expected openholidaysapi.org response to be a JSON array")
@@ -2293,12 +2367,7 @@ def fetch_nager_holidays_live(
             if fetch_fn is not None:
                 body = fetch_fn(url)
             else:
-                req = urllib.request.Request(
-                    url,
-                    headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
-                )
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                    body = resp.read()
+                body = _fetch_live_bytes(url, timeout_sec)
             data = json.loads(body.decode("utf-8"))
             if isinstance(data, list) and data:
                 if country_code in authoritative:
@@ -2307,16 +2376,20 @@ def fetch_nager_holidays_live(
                 for item in data:
                     if not isinstance(item, dict):
                         continue
-                    subs = item.get("counties") if isinstance(item.get("counties"), list) and item.get("counties") else None
-                    nationwide = not bool(subs)
+                    day = _live_date(item.get("date"))
+                    if not day:
+                        continue
+                    counties = item.get("counties")
+                    subs = _live_region_codes(counties) if isinstance(counties, list) and counties else None
+                    nationwide = subs is None
                     if not nationwide and sub_code and sub_code not in subs:
                         continue
                     if not nationwide and not sub_code:
                         continue
                     out.append({
-                        "date": str(item.get("date") or "")[:10],
-                        "name": str(item.get("name") or item.get("localName") or "Public Holiday"),
-                        "localName": str(item.get("localName") or item.get("name") or "Public Holiday"),
+                        "date": day,
+                        "name": _live_text(item.get("name") or item.get("localName"), "Public Holiday"),
+                        "localName": _live_text(item.get("localName") or item.get("name"), "Public Holiday"),
                         "country": country_code,
                         "subdivision": sub_code,
                         "subdivisions": list(subs) if subs else None,
@@ -2357,12 +2430,7 @@ def school_holidays(
                 if fetch_fn is not None:
                     body = fetch_fn(url)
                 else:
-                    req = urllib.request.Request(
-                        url,
-                        headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
-                    )
-                    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                        body = resp.read()
+                    body = _fetch_live_bytes(url, timeout_sec)
                 data = json.loads(body.decode("utf-8"))
                 if isinstance(data, list) and data:
                     return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)

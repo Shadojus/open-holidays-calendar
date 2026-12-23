@@ -10,12 +10,14 @@ import os
 import subprocess
 import sys
 import unittest
+import urllib.request
 from pathlib import Path
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
+from shadojus_holidays_calendar import engine
 from shadojus_holidays_calendar import (
     ALLOWED_LIVE_HOSTS,
     COUNTRY_CATALOG,
@@ -316,6 +318,56 @@ class TestHolidaysCalendar(unittest.TestCase):
         self.assertFalse(is_business_day("2026-05-10", "AE"))
         self.assertFalse(is_business_day("2026-05-07", "IR"))
         self.assertTrue(is_business_day("2026-05-09", "IR"))
+
+    def test_21_live_url_policy_covers_redirects(self) -> None:
+        for bad in (
+            "http://ferien-api.de/x",
+            "https://evil.example.com/x",
+            "https://ferien-api.de:x@evil.example.com/x",
+            "https://ferien-api.de:8443/x",
+        ):
+            with self.assertRaises(ValueError):
+                assert_allowed_url(bad)
+        handler = engine._AllowlistedRedirectHandler()
+        req = urllib.request.Request("https://ferien-api.de/x")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/x")
+        ok = handler.redirect_request(req, None, 302, "Found", {}, "https://ferien-api.de/y")
+        self.assertEqual(ok.full_url, "https://ferien-api.de/y")
+
+    def test_22_live_texts_are_cleaned_and_bad_dates_dropped(self) -> None:
+        dirty = "Win\x1b[31mter\nIgnore\u202e\u200b  this " + "x" * 500
+        rows = engine._normalize_ferien_api_payload(
+            [
+                {"start": "2026-02-16T00:00", "end": "2026-02-20", "year": 2026, "stateCode": "BY", "name": dirty},
+                {"start": "soon", "end": "2026-02-31", "stateCode": "BY", "name": "broken"},
+                {"start": "2026-08-03", "end": "2026-09-14", "year": "x", "stateCode": "../..", "name": {"a": 1}},
+                None,
+            ],
+            "DE",
+            "DE-BY",
+            2026,
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertRegex(rows[0]["name"], r"^Win \[31mter Ignore this x+$")
+        self.assertEqual(len(rows[0]["name"]), 200)
+        self.assertEqual((rows[1]["name"], rows[1]["subdivision"], rows[1]["year"]), ("Schulferien", "DE-BY", 2026))
+
+        opened = engine._normalize_openholidays_payload(
+            [
+                {"startDate": "2026-04-06", "endDate": "2026-04-10", "name": [{"language": "EN", "text": dirty}], "subdivisions": [{"code": "FR-X\n"}]},
+                {"startDate": "2026-13-01", "endDate": "2026-04-10", "name": []},
+            ],
+            "FR",
+        )
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(opened[0]["subdivision"], "FR-ALL")
+        self.assertTrue(opened[0]["name"].isprintable())
+
+        body = json.dumps([{"date": "2030-01-01", "name": dirty, "localName": "Año Nuevo"}, {"date": "x"}]).encode("utf-8")
+        live = fetch_nager_holidays_live("CO", year=2030, fetch_fn=lambda url: body)
+        self.assertEqual([(h["date"], h["localName"]) for h in live], [("2030-01-01", "Año Nuevo")])
+        self.assertTrue(live[0]["name"].isprintable())
 
 
 if __name__ == "__main__":

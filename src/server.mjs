@@ -72,11 +72,12 @@ export function normalizeIpKey(rawIp) {
  */
 export class RateLimiter {
   /**
-   * @param {{ maxRequests?: number, windowMs?: number }} [options]
+   * @param {{ maxRequests?: number, windowMs?: number, maxKeys?: number }} [options]
    */
   constructor(options = {}) {
     this.maxRequests = options.maxRequests ?? 120;
     this.windowMs = options.windowMs ?? 60_000;
+    this.maxKeys = options.maxKeys ?? 10_000;
     this.buckets = new Map();
   }
 
@@ -90,6 +91,8 @@ export class RateLimiter {
     const key = normalizeIpKey(rawIp);
     let bucket = this.buckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
+      this.buckets.delete(key);
+      if (this.buckets.size >= this.maxKeys) this.prune(now);
       bucket = { count: 0, resetAt: now + this.windowMs };
       this.buckets.set(key, bucket);
     }
@@ -104,6 +107,17 @@ export class RateLimiter {
       retryAfterSec,
       limit: this.maxRequests
     };
+  }
+
+  /** Drop expired buckets, then the oldest ones until there is room for one more key. */
+  prune(now = Date.now()) {
+    for (const [key, bucket] of this.buckets) {
+      if (now >= bucket.resetAt) this.buckets.delete(key);
+    }
+    for (const key of this.buckets.keys()) {
+      if (this.buckets.size < this.maxKeys) break;
+      this.buckets.delete(key);
+    }
   }
 }
 
@@ -245,7 +259,8 @@ function sendJson(req, res, statusCode, payload, rateInfo) {
 
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'public, max-age=60',
+    'Cache-Control': statusCode === 200 ? 'public, max-age=60' : 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     ETag: etag,
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
@@ -275,13 +290,20 @@ function sendJson(req, res, statusCode, payload, rateInfo) {
 
 /**
  * Create an HTTP server instance for `@shadojus/open-holidays-calendar`.
- * @param {{ maxRequests?: number, windowMs?: number, trustProxy?: boolean, fetchImpl?: Function }} [options]
+ * `trustProxy` expects exactly one proxy in front that appends the client address to X-Forwarded-For.
+ * `maxLiveRequests` bounds live upstream refreshes per window; above it the offline seed is served.
+ * @param {{ maxRequests?: number, windowMs?: number, trustProxy?: boolean, maxLiveRequests?: number, fetchImpl?: Function }} [options]
  * @returns {import('node:http').Server}
  */
 export function createServer(options = {}) {
   const limiter = new RateLimiter({
     maxRequests: options.maxRequests ?? 120,
     windowMs: options.windowMs ?? 60_000
+  });
+  const liveLimiter = new RateLimiter({
+    maxRequests: options.maxLiveRequests ?? 30,
+    windowMs: options.windowMs ?? 60_000,
+    maxKeys: 1
   });
   const trustProxy = options.trustProxy === true;
 
@@ -299,7 +321,7 @@ export function createServer(options = {}) {
     const forwarded = trustProxy ? req.headers['x-forwarded-for'] : undefined;
     const clientIp =
       typeof forwarded === 'string' && forwarded.trim()
-        ? forwarded.split(',')[0].trim()
+        ? forwarded.split(',').at(-1).trim()
         : req.socket?.remoteAddress || '127.0.0.1';
 
     const rateInfo = limiter.consume(clientIp);
@@ -312,6 +334,8 @@ export function createServer(options = {}) {
       res.writeHead(429, {
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
         'Retry-After': String(rateInfo.retryAfterSec),
         'X-RateLimit-Limit': String(rateInfo.limit),
         'X-RateLimit-Remaining': '0'
@@ -329,10 +353,10 @@ export function createServer(options = {}) {
       return;
     }
 
-    const url = new URL(req.url || '/', 'http://localhost');
-    const pathname = url.pathname;
-
     try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const pathname = url.pathname;
+
       if (pathname === '/health') {
         sendJson(
           req,
@@ -517,7 +541,8 @@ export function createServer(options = {}) {
         const yearParam = url.searchParams.get('year');
         const year = yearParam ? Number(yearParam) : 2026;
         const liveParam = url.searchParams.get('live');
-        const live = liveParam === 'true' || liveParam === '1';
+        const live =
+          (liveParam === 'true' || liveParam === '1') && liveLimiter.consume('live').allowed;
         const result = await fetchSchoolHolidays({
           country: countryParam,
           subdivision: subParam,
@@ -561,6 +586,10 @@ export function createServer(options = {}) {
     }
   });
 
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.maxHeadersCount = 80;
+
   return server;
 }
 
@@ -581,10 +610,12 @@ function isMainModule(metaUrl) {
 
 if (isMainModule(import.meta.url)) {
   const port = Number(process.env.PORT ?? 3000);
+  // Loopback by default; set HOST=0.0.0.0 only on purpose (e.g. inside a container).
+  const host = process.env.HOST || '127.0.0.1';
   const server = createServer();
-  server.listen(port, () => {
+  server.listen(port, host, () => {
     const addr = server.address();
     const boundPort = typeof addr === 'object' && addr ? addr.port : port;
-    console.log(`@shadojus/open-holidays-calendar HTTP server listening on http://localhost:${boundPort}`);
+    console.log(`@shadojus/open-holidays-calendar HTTP server listening on http://${host}:${boundPort}`);
   });
 }
