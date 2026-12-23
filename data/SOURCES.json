@@ -90,6 +90,14 @@
       "url": "https://openholidaysapi.org/",
       "allowedHost": "openholidaysapi.org",
       "description": "Official school break schedules across 36 supported countries and their subdivisions."
+    },
+    {
+      "id": "holiday-corrections",
+      "name": "Documented statutory corrections",
+      "type": "statutory",
+      "license": "Public Domain (Official Statutory Texts)",
+      "url": "https://github.com/Shadojus/open-holidays-calendar/blob/main/data/holiday-corrections.json",
+      "description": "Missing feasts, weekend substitutes and upstream entries that are not days off, with a reason per removal. Cross-checked against the independent python-holidays library (MIT), which is not bundled."
     }
   ]
 }
