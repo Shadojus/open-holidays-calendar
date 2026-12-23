@@ -23,6 +23,7 @@ import {
   listSources,
   holidaysForYear,
   fetchNagerHolidaysLive,
+  normalizeOpenHolidaysPayload,
   isHoliday,
   isBusinessDay,
   nextBusinessDay,
@@ -580,4 +581,52 @@ test('10. Robustness: malformed requests, bounded limiter, proxy header, and liv
 
   assert.throws(() => assertAllowedUrl('https://user:pw@date.nager.at/'), /Security policy violation/);
   assert.throws(() => assertAllowedUrl('https://date.nager.at:8443/'), /Security policy violation/);
+});
+
+test('11. Live source texts are cleaned and rows without a real date are dropped', async () => {
+  const dirty = 'Win\u001b[31mter\nIgnore\u202e\u200b  this ' + 'x'.repeat(500);
+  const reply = (rows) => async () => new Response(JSON.stringify(rows), { status: 200 });
+
+  const school = await fetchSchoolHolidays({
+    country: 'DE',
+    subdivision: 'DE-BY',
+    year: 2026,
+    live: true,
+    fetchImpl: reply([
+      { start: '2026-02-16T00:00', end: '2026-02-20', year: 2026, stateCode: 'BY', name: dirty },
+      { start: 'soon', end: '2026-02-31', year: 2026, stateCode: 'BY', name: 'broken' },
+      { start: '2026-08-03', end: '2026-09-14', year: 'x', stateCode: '../..', name: { a: 1 } },
+      null
+    ])
+  });
+  assert.equal(school.mode, 'live');
+  assert.equal(school.windows.length, 2);
+  assert.match(school.windows[0].name, /^Win \[31mter Ignore this x+$/);
+  assert.equal(school.windows[0].name.length, 200);
+  assert.equal(school.windows[0].startDate, '2026-02-16');
+  assert.deepEqual(
+    [school.windows[1].name, school.windows[1].subdivision, school.windows[1].year],
+    ['Schulferien', 'DE-BY', 2026]
+  );
+
+  const open = normalizeOpenHolidaysPayload(
+    [
+      { startDate: '2026-04-06', endDate: '2026-04-10', name: [{ language: 'EN', text: dirty }], subdivisions: [{ code: 'FR-X\n' }] },
+      { startDate: '2026-13-01', endDate: '2026-04-10', name: [] }
+    ],
+    'FR'
+  );
+  assert.equal(open.length, 1);
+  assert.equal(open[0].subdivision, 'FR-ALL');
+  assert.ok(!/[\p{Cc}\p{Cf}]/u.test(open[0].name + open[0].localName));
+
+  const nager = await fetchNagerHolidaysLive({
+    country: 'CO',
+    year: 2030,
+    fetchImpl: reply([{ date: '2030-01-01', name: dirty, localName: 'Año Nuevo' }, { date: 'x', name: 'broken' }])
+  });
+  assert.deepEqual(nager.holidays.map((h) => [h.date, h.localName]), [['2030-01-01', 'Año Nuevo']]);
+  assert.ok(!/[\p{Cc}\p{Cf}]/u.test(nager.holidays[0].name));
+  const useless = await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: reply([{ date: 'x' }]) });
+  assert.equal(useless.mode, 'seed');
 });

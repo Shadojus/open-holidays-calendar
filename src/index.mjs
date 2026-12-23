@@ -110,6 +110,39 @@ export function assertAllowedUrl(inputUrl) {
   return parsed;
 }
 
+const MAX_LIVE_TEXT_LENGTH = 200;
+const LIVE_REGION_CODE = /^[A-Z0-9]{1,4}(-[A-Z0-9]{1,8}){0,3}$/;
+
+/**
+ * Live names are printed to terminals and handed to MCP clients: keep them a
+ * single short line without control, zero-width or text-direction characters.
+ */
+function liveText(value, fallback) {
+  if (typeof value !== 'string') return fallback;
+  const text = value
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')
+    .replace(/[\p{Cf}\p{Co}\p{Cs}]/gu, '')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  return [...text].slice(0, MAX_LIVE_TEXT_LENGTH).join('') || fallback;
+}
+
+/** `YYYY-MM-DD` prefix of a live date field, or null when it is not a real calendar date. */
+function liveDate(value) {
+  const day = String(value ?? '').slice(0, 10);
+  try {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? parseIsoDate(day).iso : null;
+  } catch {
+    return null;
+  }
+}
+
+function liveRegionCodes(values) {
+  return Array.isArray(values)
+    ? values.filter((code) => typeof code === 'string' && LIVE_REGION_CODE.test(code))
+    : [];
+}
+
 async function readJsonBounded(res) {
   const reader = res.body?.getReader?.();
   if (!reader) return res.json();
@@ -281,14 +314,16 @@ export async function fetchNagerHolidaysLive(options = {}) {
           }
           const out = [];
           for (const item of json) {
-            const subs = Array.isArray(item.counties) && item.counties.length > 0 ? [...item.counties] : null;
+            const date = liveDate(item?.date);
+            if (!date) continue;
+            const subs = Array.isArray(item.counties) && item.counties.length > 0 ? liveRegionCodes(item.counties) : null;
             const nationwide = !subs;
             if (!nationwide && subdivision && !subs.includes(subdivision)) continue;
             if (!nationwide && !subdivision && !options.includeRegionalAll) continue;
             out.push({
-              date: String(item.date || '').slice(0, 10),
-              name: String(item.name || item.localName || 'Public Holiday'),
-              localName: String(item.localName || item.name || 'Public Holiday'),
+              date,
+              name: liveText(item.name || item.localName, 'Public Holiday'),
+              localName: liveText(item.localName || item.name, 'Public Holiday'),
               country,
               subdivision: subdivision || null,
               subdivisions: subs,
@@ -297,7 +332,7 @@ export async function fetchNagerHolidaysLive(options = {}) {
               rule: 'nager-live'
             });
           }
-          return { country, subdivision, year, mode: 'live', holidays: out };
+          if (out.length > 0) return { country, subdivision, year, mode: 'live', holidays: out };
         }
       }
     } catch {
@@ -551,23 +586,26 @@ export function normalizeFerienApiPayload(payload, country = 'DE', subdivision =
   if (!Array.isArray(payload)) {
     throw new TypeError('Expected ferien-api.de response to be a JSON array');
   }
-  return payload.map((item) => {
-    const stateCode = item.stateCode ? `DE-${String(item.stateCode).toUpperCase()}` : subdivision;
-    const startRaw = String(item.start || item.startDate || '').slice(0, 10);
-    const endRaw = String(item.end || item.endDate || '').slice(0, 10);
-    const rawName = String(item.name || 'Schulferien');
+  const results = [];
+  for (const item of payload) {
+    const startDate = liveDate(item?.start || item?.startDate);
+    const endDate = liveDate(item?.end || item?.endDate);
+    if (!startDate || !endDate) continue;
+    const [stateCode] = liveRegionCodes([`DE-${String(item.stateCode || '').toUpperCase()}`]);
+    const rawName = liveText(item.name, 'Schulferien');
     const prettyName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-    return {
+    results.push({
       country,
-      subdivision: stateCode,
-      year: Number(item.year || year),
+      subdivision: stateCode || subdivision,
+      year: Number.isInteger(Number(item.year)) && Number(item.year) > 0 ? Number(item.year) : year,
       name: prettyName,
       localName: prettyName.split(' ')[0],
-      startDate: startRaw,
-      endDate: endRaw,
+      startDate,
+      endDate,
       source: 'ferien-api.de'
-    };
-  });
+    });
+  }
+  return results;
 }
 
 function synthesizeSchoolHolidays(country, subdivision, year) {
@@ -630,23 +668,24 @@ export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivisio
   for (const item of payload) {
     if (!item || typeof item !== 'object') continue;
     const subs = Array.isArray(item.subdivisions)
-      ? item.subdivisions.map((s) => s?.code).filter(Boolean)
+      ? liveRegionCodes(item.subdivisions.map((s) => s?.code))
       : [];
     if (subdivision && !item.nationwide && subs.length > 0 && !subs.includes(subdivision) && !subs.includes(mappedSub)) {
       continue;
     }
-    const startRaw = String(item.startDate || item.start || '').slice(0, 10);
-    const endRaw = String(item.endDate || item.end || startRaw).slice(0, 10);
+    const startRaw = liveDate(item.startDate || item.start);
+    const endRaw = liveDate(item.endDate || item.end || startRaw);
+    if (!startRaw || !endRaw) continue;
     let nameText = 'School Holiday';
     if (Array.isArray(item.name) && item.name.length > 0) {
       const enEntry = item.name.find((n) => n?.language === 'EN') || item.name[0];
       const localEntry = item.name.find((n) => n?.language === country) || item.name[0];
-      nameText = String(enEntry?.text || localEntry?.text || nameText);
-      const localText = String(localEntry?.text || nameText);
+      nameText = liveText(enEntry?.text || localEntry?.text, nameText);
+      const localText = liveText(localEntry?.text, nameText);
       results.push({
         country,
         subdivision: subdivision || subs[0] || `${country}-ALL`,
-        year: Number(startRaw.slice(0, 4) || year),
+        year: Number(startRaw.slice(0, 4)),
         name: nameText,
         localName: localText,
         startDate: startRaw,
@@ -655,11 +694,11 @@ export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivisio
         source: 'openholidaysapi.org'
       });
     } else {
-      const rawName = String(item.name || 'School Holiday');
+      const rawName = liveText(item.name, 'School Holiday');
       results.push({
         country,
         subdivision: subdivision || subs[0] || `${country}-ALL`,
-        year: Number(startRaw.slice(0, 4) || year),
+        year: Number(startRaw.slice(0, 4)),
         name: rawName,
         localName: rawName,
         startDate: startRaw,
