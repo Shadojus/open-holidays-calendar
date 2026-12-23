@@ -98,6 +98,14 @@
       "license": "Public Domain (Official Statutory Texts)",
       "url": "https://github.com/Shadojus/open-holidays-calendar/blob/main/data/holiday-corrections.json",
       "description": "Missing feasts, weekend substitutes and upstream entries that are not days off, with a reason per removal. Cross-checked against the independent python-holidays library (MIT), which is not bundled."
+    },
+    {
+      "id": "python-holidays",
+      "name": "python-holidays 0.111 (dated national and regional holidays 2025-2030)",
+      "type": "dataset",
+      "license": "MIT, Copyright (c) Vacanza Team and individual contributors",
+      "url": "https://github.com/vacanza/holidays",
+      "description": "Reference for data/holiday-dates.json: officially dated moving feasts (e.g. India, Nepal, Sri Lanka, Iran) and regional days. A national day only changes when a second independent source agrees or the country is on the documented list in tools/build-holiday-dates.py. The library itself is not bundled."
     }
   ]
 }

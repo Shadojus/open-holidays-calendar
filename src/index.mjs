@@ -26,7 +26,8 @@ import {
   lunarHolidayDate,
   normalizeLocation,
   generateCountryHolidays,
-  applyHolidayCorrections
+  applyHolidayCorrections,
+  appliesInSubdivision
 } from './rules.mjs';
 
 export {
@@ -212,6 +213,11 @@ export function listCountries() {
   }));
 }
 
+/** Days that apply in a region; without a region the nationwide days, plus all regional ones on request. */
+function selectForRegion(list, subdivision, includeRegionalAll) {
+  return list.filter((h) => (subdivision ? appliesInSubdivision(h, subdivision) : h.nationwide || includeRegionalAll));
+}
+
 /**
  * Compute statutory public holidays for a country (and optional subdivision) in a given year.
  * @param {string} countryInput Country code (e.g. 'DE', 'US', 'GB-ENG', 'SA', 'IL')
@@ -234,50 +240,18 @@ export function holidaysForYear(countryInput, options = {}) {
     _yearHolidayCache.set(cacheKey, rawHolidays);
   }
 
-  const filtered = [];
-  for (const h of rawHolidays) {
-    if (h.nationwide) {
-      filtered.push({
-        date: h.date,
-        name: h.name,
-        localName: h.localName,
-        country,
-        subdivision: subdivision || null,
-        subdivisions: null,
-        nationwide: true,
-        type: h.type,
-        rule: h.rule
-      });
-    } else if (subdivision) {
-      if (Array.isArray(h.subdivisions) && h.subdivisions.includes(subdivision)) {
-        filtered.push({
-          date: h.date,
-          name: h.name,
-          localName: h.localName,
-          country,
-          subdivision,
-          subdivisions: [...h.subdivisions],
-          nationwide: false,
-          type: h.type,
-          rule: h.rule
-        });
-      }
-    } else if (includeRegionalAll) {
-      filtered.push({
-        date: h.date,
-        name: h.name,
-        localName: h.localName,
-        country,
-        subdivision: null,
-        subdivisions: [...h.subdivisions],
-        nationwide: false,
-        type: h.type,
-        rule: h.rule
-      });
-    }
-  }
-
-  return filtered;
+  return selectForRegion(rawHolidays, subdivision, includeRegionalAll).map((h) => ({
+    date: h.date,
+    name: h.name,
+    localName: h.localName,
+    country,
+    subdivision: subdivision || null,
+    subdivisions: h.subdivisions ? [...h.subdivisions] : null,
+    nationwide: h.nationwide,
+    ...(h.exceptSubdivisions && { exceptSubdivisions: [...h.exceptSubdivisions] }),
+    type: h.type,
+    rule: h.rule
+  }));
 }
 
 /**
@@ -321,8 +295,6 @@ export async function fetchNagerHolidaysLive(options = {}) {
             if (Array.isArray(item.types) && !item.types.includes('Public')) continue;
             const subs = Array.isArray(item.counties) && item.counties.length > 0 ? liveRegionCodes(item.counties) : null;
             const nationwide = !subs;
-            if (!nationwide && subdivision && !subs.includes(subdivision)) continue;
-            if (!nationwide && !subdivision && !options.includeRegionalAll) continue;
             out.push({
               date,
               name: liveText(item.name || item.localName, 'Public Holiday'),
@@ -336,7 +308,8 @@ export async function fetchNagerHolidaysLive(options = {}) {
             });
           }
           if (out.length > 0) {
-            const holidays = applyHolidayCorrections(country, year, out)
+            const corrected = applyHolidayCorrections(country, year, out);
+            const holidays = selectForRegion(corrected, subdivision, Boolean(options.includeRegionalAll))
               .map((h) => ({ ...h, subdivision: subdivision || null }));
             return { country, subdivision, year, mode: 'live', holidays };
           }
@@ -560,7 +533,7 @@ export function subdivisionMatrix(countryInput = 'DE', year = 2026) {
   const rows = allHolidays.map((h) => {
     const applicability = {};
     for (const sub of subCodes) {
-      applicability[sub] = h.nationwide || (Array.isArray(h.subdivisions) && h.subdivisions.includes(sub));
+      applicability[sub] = appliesInSubdivision(h, sub);
     }
     return {
       date: h.date,

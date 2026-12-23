@@ -35,20 +35,21 @@ export function loadWorldCatalog() {
   throw new Error('Missing bundled holidays-world.json.gz catalog');
 }
 
-let _correctionsCache = null;
+const _bundledJson = new Map();
 
-/** Load `holiday-corrections.json` (same lookup as the world catalog) once in memory. */
-function loadCorrections() {
-  if (_correctionsCache) return _correctionsCache;
-  const candidates = [
-    path.join(__dirname, 'holiday-corrections.json'),
-    path.resolve(__dirname, '..', 'data', 'holiday-corrections.json'),
-  ];
-  const file = candidates.find((p) => fs.existsSync(p));
-  if (!file) throw new Error('Missing bundled holiday-corrections.json');
-  _correctionsCache = JSON.parse(fs.readFileSync(file, 'utf8'));
-  return _correctionsCache;
+/** Load a bundled JSON file (same lookup as the world catalog) once in memory. */
+function loadBundledJson(name) {
+  if (!_bundledJson.has(name)) {
+    const candidates = [path.join(__dirname, name), path.resolve(__dirname, '..', 'data', name)];
+    const file = candidates.find((p) => fs.existsSync(p));
+    if (!file) throw new Error(`Missing bundled ${name}`);
+    _bundledJson.set(name, JSON.parse(fs.readFileSync(file, 'utf8')));
+  }
+  return _bundledJson.get(name);
 }
+
+const loadCorrections = () => loadBundledJson('holiday-corrections.json');
+const loadDatedCorrections = () => loadBundledJson('holiday-dates.json').countries;
 
 /**
  * Format year, month (1-12), day (1-31) as YYYY-MM-DD.
@@ -1179,6 +1180,49 @@ function applyObservedRules(list, spec, country) {
  * @returns {Array<object>}
  */
 export function applyHolidayCorrections(country, Y, list) {
+  return applyDatedCorrections(country, Y, applyRuleCorrections(country, Y, list));
+}
+
+/**
+ * Dated corrections for a single year: days that no rule can derive, and regional days.
+ * A nationwide day that some regions do not observe keeps `nationwide` and gains `exceptSubdivisions`.
+ */
+function applyDatedCorrections(country, Y, list) {
+  const table = loadDatedCorrections()[country]?.[String(Y)];
+  if (!table) return list;
+  const drop = table.drop || {};
+  const dropped = (h) => (h.date.startsWith(`${Y}-`) ? drop[h.date.slice(5)] : undefined);
+  const added = (table.add || []).map(([day, name, localName, subs, estimated]) => makeHoliday({
+    date: `${Y}-${day}`,
+    name,
+    localName,
+    country,
+    subdivisions: subs || null,
+    rule: estimated ? 'dated (estimated)' : 'dated'
+  }));
+  const out = [];
+  for (const h of [...list.filter((item) => dropped(item) !== 0), ...added]) {
+    const regions = dropped(h);
+    if (!Array.isArray(regions)) {
+      out.push(h);
+    } else if (h.nationwide) {
+      out.push({ ...h, exceptSubdivisions: [...regions] });
+    } else {
+      const subdivisions = h.subdivisions.filter((sub) => !regions.includes(sub));
+      if (subdivisions.length > 0) out.push({ ...h, subdivisions });
+    }
+  }
+  return dedupAndSortHolidays(out);
+}
+
+/** Does a holiday apply in this region? */
+export function appliesInSubdivision(h, subdivision) {
+  return h.nationwide
+    ? !h.exceptSubdivisions?.includes(subdivision)
+    : Array.isArray(h.subdivisions) && h.subdivisions.includes(subdivision);
+}
+
+function applyRuleCorrections(country, Y, list) {
   const spec = loadCorrections();
   const easter = gregorianEaster(Y);
   const orthoEaster = orthodoxEaster(Y);
@@ -1234,7 +1278,7 @@ export function generateCountryHolidays(country, year) {
   if (Y < 2199 && dayOfWeek(formatIsoDate(Y + 1, 1, 1)) === 6) {
     const next = applyHolidayCorrections(country, Y + 1, generateBaseHolidays(country, Y + 1));
     own.push(...next.filter((h) => Number(h.date.slice(0, 4)) === Y));
-    return dedupAndSortHolidays(own);
+    return applyDatedCorrections(country, Y, dedupAndSortHolidays(own));
   }
   return own;
 }

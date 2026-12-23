@@ -65,7 +65,7 @@ console.log(businessDaysBetween('2026-04-01', '2026-04-10', 'DE', { subdivision:
 ### Command-Line Interface (CLI)
 
 ```bash
-# List all 32 supported countries and subdivision counts
+# List all 243 supported countries and subdivision counts
 node src/cli.mjs countries
 
 # Statutory holidays for Saxony (DE-SN) in 2026
@@ -128,6 +128,16 @@ node tools/build-data.mjs --check
 node --test test/contract.test.mjs
 python -m unittest discover -s python/tests -p "test_*.py"
 ```
+
+## Data Sources & Accuracy
+
+All sources and their licenses are listed in [`data/SOURCES.json`](data/SOURCES.json).
+
+- `data/holidays-world.json.gz`: worldwide base catalog, derived from Nager.Date (MIT), extended by rules.
+- `data/holiday-corrections.json`: hand-checked rule corrections with a reason per removal.
+- `data/holiday-dates.json`: dated national and regional days for 2025-2030, from [python-holidays](https://github.com/vacanza/holidays) (MIT, © Vacanza Team and individual contributors). Rebuild with `tools/build-holiday-dates.py`.
+
+Days that depend on the sighting of the moon are marked `estimated` or `hijri` in `rule` and can move by a day. Outside 2025-2030 only the rules apply, so moving feasts and regional days are less complete there. A nationwide day that some regions do not observe lists them in `exceptSubdivisions`. Always confirm legally relevant dates with the responsible authority.
 
 ## License
 

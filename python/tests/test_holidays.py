@@ -365,9 +365,9 @@ class TestHolidaysCalendar(unittest.TestCase):
         self.assertEqual(opened[0]["subdivision"], "FR-ALL")
         self.assertTrue(opened[0]["name"].isprintable())
 
-        body = json.dumps([{"date": "2030-01-01", "name": dirty, "localName": "Año Nuevo"}, {"date": "x"}]).encode("utf-8")
-        live = fetch_nager_holidays_live("CO", year=2030, fetch_fn=lambda url: body)
-        self.assertEqual([(h["date"], h["localName"]) for h in live], [("2030-01-01", "Año Nuevo")])
+        body = json.dumps([{"date": "2045-01-01", "name": dirty, "localName": "Año Nuevo"}, {"date": "x"}]).encode("utf-8")
+        live = fetch_nager_holidays_live("CO", year=2045, fetch_fn=lambda url: body)
+        self.assertEqual([(h["date"], h["localName"]) for h in live], [("2045-01-01", "Año Nuevo")])
         self.assertTrue(live[0]["name"].isprintable())
 
     def test_23_documented_corrections_and_no_invented_school_breaks(self) -> None:
@@ -384,6 +384,25 @@ class TestHolidaysCalendar(unittest.TestCase):
         self.assertIn("2030-05-05", dates("NL", 2030))
         self.assertEqual(school_holidays("SA", year=2027), [])
         self.assertEqual(school_holidays("DE", "DE-NW", 2031), [])
+
+    def test_24_dated_corrections_and_regional_exceptions(self) -> None:
+        def dates(cc: str, year: int, sub: str | None = None) -> list[str]:
+            return [h["date"] for h in holidays_for_year(cc, year=year, subdivision=sub)]
+
+        self.assertIn("2027-03-23", dates("IN", 2027))
+        self.assertNotIn("2027-03-22", dates("IN", 2027))
+        self.assertIn("2027-04-01", dates("CH", 2027, "CH-GL"))
+        self.assertNotIn("2027-04-01", dates("CH", 2027, "CH-ZH"))
+        self.assertIn("2027-01-25", dates("NZ", 2027, "NZ-WGN"))
+        self.assertIn("2027-10-11", dates("US", 2027))
+        self.assertIn("2027-10-11", dates("US", 2027, "US-NY"))
+        self.assertNotIn("2027-10-11", dates("US", 2027, "US-CA"))
+        self.assertGreaterEqual(len(dates("LK", 2030)), 4)
+        body = json.dumps([{"date": "2027-10-11", "name": "Columbus Day"}]).encode("utf-8")
+        texas = fetch_nager_holidays_live("US", year=2027, subdivision="US-TX", fetch_fn=lambda url: body)
+        self.assertIn("2027-03-02", [h["date"] for h in texas])
+        california = fetch_nager_holidays_live("US", year=2027, subdivision="US-CA", fetch_fn=lambda url: body)
+        self.assertNotIn("2027-10-11", [h["date"] for h in california])
 
 
 if __name__ == "__main__":
