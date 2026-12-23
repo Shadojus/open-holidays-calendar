@@ -3,6 +3,7 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -622,10 +623,10 @@ test('11. Live source texts are cleaned and rows without a real date are dropped
 
   const nager = await fetchNagerHolidaysLive({
     country: 'CO',
-    year: 2030,
-    fetchImpl: reply([{ date: '2030-01-01', name: dirty, localName: 'Año Nuevo' }, { date: 'x', name: 'broken' }])
+    year: 2045,
+    fetchImpl: reply([{ date: '2045-01-01', name: dirty, localName: 'Año Nuevo' }, { date: 'x', name: 'broken' }])
   });
-  assert.deepEqual(nager.holidays.map((h) => [h.date, h.localName]), [['2030-01-01', 'Año Nuevo']]);
+  assert.deepEqual(nager.holidays.map((h) => [h.date, h.localName]), [['2045-01-01', 'Año Nuevo']]);
   assert.ok(!/[\p{Cc}\p{Cf}]/u.test(nager.holidays[0].name));
   const useless = await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: reply([{ date: 'x' }]) });
   assert.equal(useless.mode, 'seed');
@@ -664,4 +665,54 @@ test('12. Documented corrections: missing feasts, substitutes, non-work-free day
     })
   });
   assert.deepEqual(live.holidays.map((h) => h.date), ['2027-01-01']);
+});
+
+test('13. Dated corrections: moving feasts, regional days and regional exceptions', async () => {
+  const days = (country, year, subdivision) => holidaysForYear(country, { year, subdivision }).map((h) => h.date);
+
+  // Officially dated feasts in India, Sri Lanka and Nepal
+  assert.ok(days('IN', 2027).includes('2027-03-23') && !days('IN', 2027).includes('2027-03-22'));
+  assert.ok(days('LK', 2026).includes('2026-05-01') && days('LK', 2026).includes('2026-06-29'));
+  assert.ok(days('LK', 2030).length >= 4, 'years without a table still follow the rules');
+  assert.ok(days('NP', 2027).includes('2027-10-07'));
+
+  // Regional days
+  assert.ok(days('CH', 2027, 'CH-GL').includes('2027-04-01') && !days('CH', 2027, 'CH-ZH').includes('2027-04-01'));
+  assert.ok(days('CH', 2027, 'CH-NE').includes('2027-03-01'));
+  assert.ok(days('ES', 2027, 'ES-GA').includes('2027-05-17'));
+  assert.ok(days('NZ', 2027, 'NZ-WGN').includes('2027-01-25'));
+  assert.ok(days('US', 2027, 'US-TX').includes('2027-03-02') && !days('US', 2027).includes('2027-03-02'));
+
+  // A nationwide day with regional exceptions
+  const columbus = holidaysForYear('US', { year: 2027 }).find((h) => h.date === '2027-10-11');
+  assert.equal(columbus.nationwide, true);
+  assert.ok(columbus.exceptSubdivisions.includes('US-CA'));
+  assert.ok(!days('US', 2027, 'US-CA').includes('2027-10-11') && days('US', 2027, 'US-NY').includes('2027-10-11'));
+  const row = subdivisionMatrix('US', 2027).holidays.find((h) => h.date === '2027-10-11');
+  assert.equal(row.applicability['US-CA'], false);
+  assert.equal(row.applicability['US-NY'], true);
+
+  // Live lists get the same regional treatment
+  const live = async (subdivision) => (await fetchNagerHolidaysLive({
+    country: 'US',
+    subdivision,
+    year: 2027,
+    fetchImpl: async () => new Response(JSON.stringify([{ date: '2027-10-11', name: 'Columbus Day', localName: 'Columbus Day' }]))
+  })).holidays.map((h) => h.date);
+  assert.ok((await live()).includes('2027-10-11') && !(await live()).includes('2027-03-02'));
+  assert.ok(!(await live('US-CA')).includes('2027-10-11'));
+  assert.ok((await live('US-TX')).includes('2027-03-02'));
+
+  // Every table entry is a real date and names only regions of its country
+  const { countries } = JSON.parse(fs.readFileSync(new URL('../data/holiday-dates.json', import.meta.url), 'utf8'));
+  for (const [country, years] of Object.entries(countries)) {
+    const regions = new Set(Object.keys(COUNTRY_CATALOG[country].subdivisions || {}));
+    for (const [year, { drop = {}, add = [] }] of Object.entries(years)) {
+      for (const [day, subs] of [...Object.entries(drop), ...add.map((row) => [row[0], row[3]])]) {
+        assert.equal(new Date(`${year}-${day}T00:00:00Z`).toISOString().slice(0, 10), `${year}-${day}`);
+        for (const sub of subs || []) assert.ok(regions.has(sub), `${country} ${year}-${day}: ${sub}`);
+      }
+      for (const row of add) assert.ok(row[1] && row[2] && !/estimad|estimated/i.test(row[1] + row[2]), JSON.stringify(row));
+    }
+  }
 });

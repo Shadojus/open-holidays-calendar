@@ -48,23 +48,23 @@ def load_world_catalog() -> dict[str, Any]:
             return _WORLD_CATALOG_CACHE
     raise FileNotFoundError("Missing bundled holidays-world.json.gz catalog")
 
-_CORRECTIONS_CACHE: dict[str, Any] | None = None
+_BUNDLED_JSON: dict[str, Any] = {}
+
+
+def _load_bundled_json(name: str) -> dict[str, Any]:
+    """Load a bundled JSON file (same lookup as the world catalog) once in memory."""
+    if name not in _BUNDLED_JSON:
+        pkg_dir = Path(__file__).resolve().parent
+        candidates = [pkg_dir / name, pkg_dir.parent.parent / "data" / name]
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            raise FileNotFoundError(f"Missing bundled {name}")
+        _BUNDLED_JSON[name] = json.loads(path.read_text(encoding="utf-8"))
+    return _BUNDLED_JSON[name]
 
 
 def _load_corrections() -> dict[str, Any]:
-    """Load holiday-corrections.json (same lookup as the world catalog) once in memory."""
-    global _CORRECTIONS_CACHE
-    if _CORRECTIONS_CACHE is None:
-        pkg_dir = Path(__file__).resolve().parent
-        candidates = [
-            pkg_dir / "holiday-corrections.json",
-            pkg_dir.parent.parent / "data" / "holiday-corrections.json",
-        ]
-        path = next((p for p in candidates if p.is_file()), None)
-        if path is None:
-            raise FileNotFoundError("Missing bundled holiday-corrections.json")
-        _CORRECTIONS_CACHE = json.loads(path.read_text(encoding="utf-8"))
-    return _CORRECTIONS_CACHE
+    return _load_bundled_json("holiday-corrections.json")
 
 
 WEEKDAY_NAME_TO_INT: dict[str, int] = {
@@ -872,6 +872,56 @@ def _apply_observed_rules(items: list[dict[str, Any]], spec: dict[str, Any], cou
 
 def apply_holiday_corrections(country: str, Y: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Apply the documented corrections to a bundled or live holiday list of one country and year."""
+    return _apply_dated_corrections(country, Y, _apply_rule_corrections(country, Y, items))
+
+
+def _apply_dated_corrections(country: str, Y: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Dated corrections for a single year: days that no rule can derive, and regional days.
+
+    A nationwide day that some regions do not observe keeps "nationwide" and gains "exceptSubdivisions".
+    """
+    table = _load_bundled_json("holiday-dates.json")["countries"].get(country, {}).get(str(Y))
+    if not table:
+        return items
+    drop = table.get("drop", {})
+
+    def dropped(h: dict[str, Any]) -> Any:
+        return drop.get(h["date"][5:]) if h["date"][:4] == f"{Y:04d}" else None
+
+    out = [h for h in items if dropped(h) != 0]
+    for day, name, local_name, subs, *estimated in table.get("add", []):
+        rule = "dated (estimated)" if estimated and estimated[0] else "dated"
+        out.append(_make_holiday(f"{Y:04d}-{day}", name, local_name, country, subs or None, rule=rule))
+    result = []
+    for h in out:
+        regions = dropped(h)
+        if not isinstance(regions, list):
+            result.append(h)
+        elif h["nationwide"]:
+            result.append({**h, "exceptSubdivisions": list(regions)})
+        else:
+            subs = [s for s in h["subdivisions"] if s not in regions]
+            if subs:
+                result.append({**h, "subdivisions": subs})
+    return _dedup_and_sort(result)
+
+
+def _applies_in_subdivision(h: dict[str, Any], subdivision: str) -> bool:
+    if h["nationwide"]:
+        return subdivision not in h.get("exceptSubdivisions", ())
+    return subdivision in (h.get("subdivisions") or ())
+
+
+def _select_for_region(
+    items: list[dict[str, Any]], subdivision: str | None, include_regional_all: bool = False
+) -> list[dict[str, Any]]:
+    """Days that apply in a region; without a region the nationwide days, plus all regional ones on request."""
+    if subdivision:
+        return [h for h in items if _applies_in_subdivision(h, subdivision)]
+    return [h for h in items if h["nationwide"] or include_regional_all]
+
+
+def _apply_rule_corrections(country: str, Y: int, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     spec = _load_corrections()
     easter = gregorian_easter(Y)
     ortho_easter = orthodox_easter(Y)
@@ -920,7 +970,7 @@ def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
     if Y < 2199 and datetime.date(Y + 1, 1, 1).weekday() == 5:
         following = apply_holiday_corrections(country, Y + 1, _generate_base_holidays(country, Y + 1))
         own += [h for h in following if h["date"][:4] == f"{Y:04d}"]
-        return _dedup_and_sort(own)
+        return _apply_dated_corrections(country, Y, _dedup_and_sort(own))
     return own
 
 
@@ -1966,47 +2016,21 @@ def holidays_for_year(
         _YEAR_HOLIDAY_CACHE[cache_key] = generate_country_holidays(country_code, year)
     raw = _YEAR_HOLIDAY_CACHE[cache_key]
 
-    filtered = []
-    for h in raw:
-        if h["nationwide"]:
-            filtered.append({
-                "date": h["date"],
-                "name": h["name"],
-                "localName": h["localName"],
-                "country": country_code,
-                "subdivision": sub_code,
-                "subdivisions": None,
-                "nationwide": True,
-                "type": h["type"],
-                "rule": h["rule"],
-            })
-        elif sub_code:
-            if h.get("subdivisions") and sub_code in h["subdivisions"]:
-                filtered.append({
-                    "date": h["date"],
-                    "name": h["name"],
-                    "localName": h["localName"],
-                    "country": country_code,
-                    "subdivision": sub_code,
-                    "subdivisions": list(h["subdivisions"]),
-                    "nationwide": False,
-                    "type": h["type"],
-                    "rule": h["rule"],
-                })
-        elif include_regional_all:
-            filtered.append({
-                "date": h["date"],
-                "name": h["name"],
-                "localName": h["localName"],
-                "country": country_code,
-                "subdivision": None,
-                "subdivisions": list(h["subdivisions"]) if h.get("subdivisions") else None,
-                "nationwide": False,
-                "type": h["type"],
-                "rule": h["rule"],
-            })
-
-    return filtered
+    return [
+        {
+            "date": h["date"],
+            "name": h["name"],
+            "localName": h["localName"],
+            "country": country_code,
+            "subdivision": sub_code,
+            "subdivisions": list(h["subdivisions"]) if h.get("subdivisions") else None,
+            "nationwide": h["nationwide"],
+            **({"exceptSubdivisions": list(h["exceptSubdivisions"])} if h.get("exceptSubdivisions") else {}),
+            "type": h["type"],
+            "rule": h["rule"],
+        }
+        for h in _select_for_region(raw, sub_code, include_regional_all)
+    ]
 
 
 def is_holiday(
@@ -2227,7 +2251,7 @@ def subdivision_matrix(country: str = "DE", year: int = 2026) -> dict[str, Any]:
     for h in all_holidays:
         applicability = {}
         for sub in sub_codes:
-            applicability[sub] = h["nationwide"] or bool(h.get("subdivisions") and sub in h["subdivisions"])
+            applicability[sub] = _applies_in_subdivision(h, sub)
         rows.append({
             "date": h["date"],
             "name": h["name"],
@@ -2497,10 +2521,6 @@ def fetch_nager_holidays_live(
                     counties = item.get("counties")
                     subs = _live_region_codes(counties) if isinstance(counties, list) and counties else None
                     nationwide = subs is None
-                    if not nationwide and sub_code and sub_code not in subs:
-                        continue
-                    if not nationwide and not sub_code:
-                        continue
                     out.append({
                         "date": day,
                         "name": _live_text(item.get("name") or item.get("localName"), "Public Holiday"),
@@ -2513,7 +2533,7 @@ def fetch_nager_holidays_live(
                         "rule": "nager-live",
                     })
                 if out:
-                    fixed_list = apply_holiday_corrections(country_code, Y, out)
+                    fixed_list = _select_for_region(apply_holiday_corrections(country_code, Y, out), sub_code)
                     for h in fixed_list:
                         h["subdivision"] = sub_code
                     return fixed_list
