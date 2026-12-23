@@ -25,7 +25,8 @@ import {
   hebrewHolidaysForYear,
   lunarHolidayDate,
   normalizeLocation,
-  generateCountryHolidays
+  generateCountryHolidays,
+  applyHolidayCorrections
 } from './rules.mjs';
 
 export {
@@ -316,6 +317,8 @@ export async function fetchNagerHolidaysLive(options = {}) {
           for (const item of json) {
             const date = liveDate(item?.date);
             if (!date) continue;
+            // Bank-only, school-only or optional days are not days off.
+            if (Array.isArray(item.types) && !item.types.includes('Public')) continue;
             const subs = Array.isArray(item.counties) && item.counties.length > 0 ? liveRegionCodes(item.counties) : null;
             const nationwide = !subs;
             if (!nationwide && subdivision && !subs.includes(subdivision)) continue;
@@ -332,7 +335,11 @@ export async function fetchNagerHolidaysLive(options = {}) {
               rule: 'nager-live'
             });
           }
-          if (out.length > 0) return { country, subdivision, year, mode: 'live', holidays: out };
+          if (out.length > 0) {
+            const holidays = applyHolidayCorrections(country, year, out)
+              .map((h) => ({ ...h, subdivision: subdivision || null }));
+            return { country, subdivision, year, mode: 'live', holidays };
+          }
         }
       }
     } catch {
@@ -608,53 +615,6 @@ export function normalizeFerienApiPayload(payload, country = 'DE', subdivision =
   return results;
 }
 
-function synthesizeSchoolHolidays(country, subdivision, year) {
-  const easter = gregorianEaster(year);
-  const subCode = subdivision || (country === 'DE' ? 'DE-BY' : `${country}-ALL`);
-  return [
-    {
-      country,
-      subdivision: subCode,
-      year,
-      name: `Osterferien (${subCode})`,
-      localName: 'Osterferien',
-      startDate: addCalendarDays(easter, -6),
-      endDate: addCalendarDays(easter, 5),
-      source: 'deterministic-fallback'
-    },
-    {
-      country,
-      subdivision: subCode,
-      year,
-      name: `Sommerferien (${subCode})`,
-      localName: 'Sommerferien',
-      startDate: formatIsoDate(year, 7, 15),
-      endDate: formatIsoDate(year, 8, 25),
-      source: 'deterministic-fallback'
-    },
-    {
-      country,
-      subdivision: subCode,
-      year,
-      name: `Herbstferien (${subCode})`,
-      localName: 'Herbstferien',
-      startDate: formatIsoDate(year, 10, 19),
-      endDate: formatIsoDate(year, 10, 30),
-      source: 'deterministic-fallback'
-    },
-    {
-      country,
-      subdivision: subCode,
-      year,
-      name: `Weihnachtsferien (${subCode})`,
-      localName: 'Weihnachtsferien',
-      startDate: formatIsoDate(year, 12, 23),
-      endDate: formatIsoDate(year + 1, 1, 5),
-      source: 'deterministic-fallback'
-    }
-  ];
-}
-
 /**
  * Normalize raw openholidaysapi.org SchoolHolidays or PublicHolidays JSON array.
  */
@@ -765,10 +725,8 @@ export function schoolHolidays(options = {}) {
       (!subdivision || w.subdivision === subdivision)
   );
 
-  if (matches.length > 0) {
-    return matches;
-  }
-  return synthesizeSchoolHolidays(country, subdivision, year);
+  // No known dates: an empty list is better than invented school breaks.
+  return matches;
 }
 
 /**

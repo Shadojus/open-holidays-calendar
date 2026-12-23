@@ -35,6 +35,21 @@ export function loadWorldCatalog() {
   throw new Error('Missing bundled holidays-world.json.gz catalog');
 }
 
+let _correctionsCache = null;
+
+/** Load `holiday-corrections.json` (same lookup as the world catalog) once in memory. */
+function loadCorrections() {
+  if (_correctionsCache) return _correctionsCache;
+  const candidates = [
+    path.join(__dirname, 'holiday-corrections.json'),
+    path.resolve(__dirname, '..', 'data', 'holiday-corrections.json'),
+  ];
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (!file) throw new Error('Missing bundled holiday-corrections.json');
+  _correctionsCache = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return _correctionsCache;
+}
+
 /**
  * Format year, month (1-12), day (1-31) as YYYY-MM-DD.
  * @param {number} year
@@ -371,12 +386,16 @@ export function hebrewHolidaysForYear(gregorianYear) {
  * @param {number} gregorianYear
  * @param {string} key
  * @param {number} [offsetDays=0]
+ * @param {string} [country] ISO code; Korea's new moon can fall on the day after China's
  * @returns {string}
  */
-export function lunarHolidayDate(gregorianYear, key, offsetDays = 0) {
+export function lunarHolidayDate(gregorianYear, key, offsetDays = 0, country = '') {
   const Y = Math.trunc(gregorianYear);
   const eph = loadWorldCatalog().ephemeris?.[String(Y)];
-  const mmdd = eph?.[key];
+  const { lunar } = loadCorrections();
+  const mmdd = key === 'qingming' && eph
+    ? `04-0${qingmingDay(Y)}`
+    : lunar[country]?.[String(Y)]?.[key] || lunar['*'][String(Y)]?.[key] || eph?.[key];
   if (!mmdd) {
     throw new RangeError(`Unsupported lunisolar ephemeris key "${key}" for year ${Y}`);
   }
@@ -1064,7 +1083,7 @@ function evaluateCatalogRules(country, Y, rules, easter, orthoEaster) {
       }
     } else if (kind === 'L') {
       const [, key, offset, name, localName, subs] = r;
-      const dtIso = lunarHolidayDate(Y, key, offset);
+      const dtIso = lunarHolidayDate(Y, key, offset, country);
       out.push(
         makeHoliday({
           date: dtIso,
@@ -1075,6 +1094,16 @@ function evaluateCatalogRules(country, Y, rules, easter, orthoEaster) {
           rule: `lunar:${key}${offset ? (offset > 0 ? `+${offset}` : offset) : ''}`
         })
       );
+    } else if (kind === 'Q') {
+      const [, name, localName, subs] = r;
+      const date = formatIsoDate(Y, 4, qingmingDay(Y));
+      out.push(makeHoliday({ date, name, localName, country, subdivisions: subs || null, rule: 'solar_term:qingming' }));
+    } else if (kind === 'D') {
+      const [, dates, name, localName, subs] = r;
+      for (const date of dates) {
+        if (Number(date.slice(0, 4)) !== Y) continue;
+        out.push(makeHoliday({ date, name, localName, country, subdivisions: subs || null, rule: 'gazetted' }));
+      }
     } else if (kind === 'HEB') {
       const [, key, name, localName, subs] = r;
       if (!hebCache) hebCache = hebrewHolidaysForYear(Y);
@@ -1094,6 +1123,88 @@ function evaluateCatalogRules(country, Y, rules, easter, orthoEaster) {
     }
   }
   return out;
+}
+
+/** Day in April of the Qingming solar term (China Standard Time, valid 1900..2199). */
+function qingmingDay(Y) {
+  const yy = Y % 100;
+  const c = Y < 2000 ? 5.59 : Y < 2100 ? 4.81 : 5.6;
+  return Math.floor(yy * 0.2422 + c) - Math.floor((Y < 2000 ? yy - 1 : yy) / 4);
+}
+
+const FEAST_PATTERNS = {
+  '10-1': /eid al[- ]fitr|id[- ]ul[- ]fitr|ramadan|ramazan|bayram \(fitr|korit/i,
+  '12-10': /eid al[- ]adha|id[- ]ul[- ]|kurban|tabaski|sacrifice/i,
+};
+
+function inPeriod(entry, Y) {
+  return (entry.from === undefined || Y >= entry.from) && (entry.to === undefined || Y <= entry.to);
+}
+
+/** Statutory weekend substitutes for rule sets that define them (CN, KR, TW). */
+function applyObservedRules(list, spec, country) {
+  const occupied = new Set(list.map((h) => h.date));
+  const seen = new Set();
+  const isFree = (d) => occupied.has(d) || dayOfWeek(d) === 0 || dayOfWeek(d) === 6;
+  const out = [...list];
+  const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+  for (const h of sorted) {
+    const dow = dayOfWeek(h.date);
+    const shared = Boolean(spec.overlap) && seen.has(h.date);
+    seen.add(h.date);
+    if (spec.exclude?.includes(h.name)) continue;
+    const onWeekend = dow === 0 || (dow === 6 && !spec.sundayOnly?.includes(h.name));
+    if (!onWeekend && !shared) continue;
+    const back = spec.mode === 'nearest' && !spec.nextOnly?.includes(h.name) && (shared ? dow !== 4 && dow !== 1 : dow === 6);
+    let date = h.date;
+    do date = addCalendarDays(date, back ? -1 : 1); while (isFree(date));
+    occupied.add(date);
+    out.push(makeHoliday({
+      date,
+      name: `${h.name} (Observed)`,
+      localName: `${h.localName} (Observed)`,
+      country,
+      subdivisions: h.subdivisions,
+      rule: `${h.rule} (weekend substitute)`
+    }));
+  }
+  return out;
+}
+
+/**
+ * Apply the documented corrections to a holiday list (bundled or live) of one country and year.
+ * @param {string} country
+ * @param {number} Y
+ * @param {Array<object>} list
+ * @returns {Array<object>}
+ */
+export function applyHolidayCorrections(country, Y, list) {
+  const spec = loadCorrections();
+  const easter = gregorianEaster(Y);
+  const orthoEaster = orthodoxEaster(Y);
+  const rep = spec.replace[country];
+  if (rep && inPeriod(rep, Y)) {
+    return dedupAndSortHolidays(
+      applyObservedRules(evaluateCatalogRules(country, Y, rep.rules, easter, orthoEaster), rep.observed, country)
+    );
+  }
+  let out = list;
+  for (const entry of spec.remove[country] || []) {
+    if (!inPeriod(entry, Y) || (entry.keepEvery && Y % entry.keepEvery === 0)) continue;
+    out = out.filter((h) => !entry.names.includes(h.name));
+  }
+  for (const entry of spec.add[country] || []) {
+    if (!inPeriod(entry, Y)) continue;
+    const base = out;
+    const extra = evaluateCatalogRules(country, Y, entry.rules, easter, orthoEaster).filter((h) => {
+      const feast = /^hijri:(\d+)-(\d+)/.exec(h.rule);
+      const pattern = feast && FEAST_PATTERNS[`${Number(feast[1])}-${Number(feast[2])}`];
+      return !base.some((b) => b.nationwide && (b.date === h.date || (pattern && pattern.test(b.name) && b.rule !== 'gazetted'
+        && Math.abs(Date.parse(b.date) - Date.parse(h.date)) <= 6 * 86_400_000)));
+    });
+    out = out.concat(extra);
+  }
+  return out === list ? list : dedupAndSortHolidays(out);
 }
 
 function dedupAndSortHolidays(items) {
@@ -1116,6 +1227,19 @@ function dedupAndSortHolidays(items) {
  * @returns {Array<object>}
  */
 export function generateCountryHolidays(country, year) {
+  const list = applyHolidayCorrections(country, Math.trunc(Number(year)), generateBaseHolidays(country, year));
+  const Y = Math.trunc(Number(year));
+  const own = list.filter((h) => Number(h.date.slice(0, 4)) === Y);
+  // New Year's Day on a Saturday is observed on 31 December, which belongs to this year's list.
+  if (Y < 2199 && dayOfWeek(formatIsoDate(Y + 1, 1, 1)) === 6) {
+    const next = applyHolidayCorrections(country, Y + 1, generateBaseHolidays(country, Y + 1));
+    own.push(...next.filter((h) => Number(h.date.slice(0, 4)) === Y));
+    return dedupAndSortHolidays(own);
+  }
+  return own;
+}
+
+function generateBaseHolidays(country, year) {
   const Y = Math.trunc(Number(year));
   if (!Number.isInteger(Y) || Y < 1900 || Y > 2199) {
     throw new RangeError(`Year must be an integer between 1900 and 2199, got ${year}`);
@@ -1351,14 +1475,14 @@ export function generateCountryHolidays(country, year) {
       easterOffset(1, 'Easter Monday', "Lunedì dell'Angelo");
       fixed(4, 25, 'Liberation Day', 'Festa della Liberazione');
       fixed(5, 1, 'Labour Day', 'Festa dei Lavoratori');
-      easterOffset(50, 'Whit Monday', 'Lunedì di Pentecoste', ['IT-BZ', 'IT-32']);
+      easterOffset(50, 'Whit Monday', 'Lunedì di Pentecoste', ['IT-BZ']);
       fixed(6, 2, 'Republic Day', 'Festa della Repubblica');
       fixed(6, 24, 'St. John the Baptist', 'San Giovanni Battista', ['IT-TO']);
-      fixed(6, 29, 'Sts. Peter and Paul', 'Santi Pietro e Paolo', ['IT-RM', 'IT-LA']);
+      fixed(6, 29, 'Sts. Peter and Paul', 'Santi Pietro e Paolo', ['IT-RM']);
       fixed(8, 15, 'Assumption Day', 'Ferragosto');
-      fixed(9, 19, 'St. Januarius', 'San Gennaro', ['IT-NA', 'IT-CM']);
+      fixed(9, 19, 'St. Januarius', 'San Gennaro', ['IT-NA']);
       fixed(11, 1, "All Saints' Day", 'Tutti i Santi');
-      fixed(12, 7, 'St. Ambrose', "Sant'Ambrogio", ['IT-MI', 'IT-LO']);
+      fixed(12, 7, 'St. Ambrose', "Sant'Ambrogio", ['IT-MI']);
       fixed(12, 8, 'Immaculate Conception', 'Immacolata Concezione');
       fixed(12, 25, 'Christmas Day', 'Natale');
       fixed(12, 26, "St. Stephen's Day", 'Santo Stefano');

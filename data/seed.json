@@ -114,7 +114,7 @@
         "AT-8": "Vorarlberg",
         "AT-9": "Wien"
       },
-      "holidays2026Count": 19,
+      "holidays2026Count": 13,
       "nationwide2026Count": 13
     },
     "CH": {
@@ -279,8 +279,8 @@
         "NL-ZE": "Zeeland",
         "NL-ZH": "Südholland"
       },
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 10,
+      "nationwide2026Count": 10
     },
     "BE": {
       "code": "BE",
@@ -360,8 +360,8 @@
       "region": "Europe",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 10,
+      "nationwide2026Count": 10
     },
     "GB": {
       "code": "GB",
@@ -519,8 +519,8 @@
         "NZ-WTC": "West Coast",
         "NZ-TAS": "Tasman"
       },
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "JP": {
       "code": "JP",
@@ -556,8 +556,8 @@
       "region": "Americas",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 9,
-      "nationwide2026Count": 9
+      "holidays2026Count": 7,
+      "nationwide2026Count": 7
     },
     "ZA": {
       "code": "ZA",
@@ -729,8 +729,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 15,
-      "nationwide2026Count": 15
+      "holidays2026Count": 21,
+      "nationwide2026Count": 21
     },
     "IN": {
       "code": "IN",
@@ -820,8 +820,8 @@
       "region": "Europe",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 14,
-      "nationwide2026Count": 14
+      "holidays2026Count": 16,
+      "nationwide2026Count": 16
     },
     "AM": {
       "code": "AM",
@@ -933,8 +933,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 13,
-      "nationwide2026Count": 13
+      "holidays2026Count": 15,
+      "nationwide2026Count": 15
     },
     "BH": {
       "code": "BH",
@@ -953,8 +953,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 14,
+      "nationwide2026Count": 14
     },
     "BJ": {
       "code": "BJ",
@@ -963,8 +963,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 14,
-      "nationwide2026Count": 14
+      "holidays2026Count": 15,
+      "nationwide2026Count": 15
     },
     "BL": {
       "code": "BL",
@@ -1077,8 +1077,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 9,
-      "nationwide2026Count": 9
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
     },
     "CD": {
       "code": "CD",
@@ -1097,8 +1097,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "CG": {
       "code": "CG",
@@ -1160,8 +1160,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 6,
-      "nationwide2026Count": 6
+      "holidays2026Count": 16,
+      "nationwide2026Count": 16
     },
     "CO": {
       "code": "CO",
@@ -1220,8 +1220,8 @@
       "region": "Oceania",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 8,
-      "nationwide2026Count": 8
+      "holidays2026Count": 10,
+      "nationwide2026Count": 10
     },
     "CY": {
       "code": "CY",
@@ -1300,8 +1300,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 15,
-      "nationwide2026Count": 15
+      "holidays2026Count": 17,
+      "nationwide2026Count": 17
     },
     "EH": {
       "code": "EH",
@@ -1320,8 +1320,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 10,
-      "nationwide2026Count": 10
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
     },
     "ET": {
       "code": "ET",
@@ -1385,8 +1385,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
     },
     "GD": {
       "code": "GD",
@@ -1435,8 +1435,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "GI": {
       "code": "GI",
@@ -1465,8 +1465,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 9,
-      "nationwide2026Count": 9
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "GN": {
       "code": "GN",
@@ -1475,8 +1475,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 7,
-      "nationwide2026Count": 7
+      "holidays2026Count": 10,
+      "nationwide2026Count": 10
     },
     "GP": {
       "code": "GP",
@@ -1525,8 +1525,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "GY": {
       "code": "GY",
@@ -1535,8 +1535,8 @@
       "region": "Americas",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
     },
     "HK": {
       "code": "HK",
@@ -1769,8 +1769,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 13,
-      "nationwide2026Count": 13
+      "holidays2026Count": 14,
+      "nationwide2026Count": 14
     },
     "LA": {
       "code": "LA",
@@ -1859,8 +1859,8 @@
       "region": "Europe",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
     },
     "LV": {
       "code": "LV",
@@ -1959,8 +1959,8 @@
       "region": "Europe",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "ML": {
       "code": "ML",
@@ -1979,8 +1979,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 16,
-      "nationwide2026Count": 16
+      "holidays2026Count": 17,
+      "nationwide2026Count": 17
     },
     "MN": {
       "code": "MN",
@@ -2136,8 +2136,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 7,
-      "nationwide2026Count": 7
+      "holidays2026Count": 10,
+      "nationwide2026Count": 10
     },
     "NF": {
       "code": "NF",
@@ -2156,8 +2156,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 10,
-      "nationwide2026Count": 10
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "NI": {
       "code": "NI",
@@ -2176,8 +2176,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 15,
-      "nationwide2026Count": 15
+      "holidays2026Count": 18,
+      "nationwide2026Count": 18
     },
     "NR": {
       "code": "NR",
@@ -2256,8 +2256,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 18,
-      "nationwide2026Count": 18
+      "holidays2026Count": 20,
+      "nationwide2026Count": 20
     },
     "PK": {
       "code": "PK",
@@ -2454,8 +2454,8 @@
         "SI-VR": "Östliche Regionen",
         "SI-ZR": "Westliche Regionen"
       },
-      "holidays2026Count": 21,
-      "nationwide2026Count": 21
+      "holidays2026Count": 15,
+      "nationwide2026Count": 15
     },
     "SJ": {
       "code": "SJ",
@@ -2483,8 +2483,8 @@
         "SK-TC": "Landesbezirk Trenčín",
         "SK-ZI": "Landesbezirk Žilina"
       },
-      "holidays2026Count": 15,
-      "nationwide2026Count": 15
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "SL": {
       "code": "SL",
@@ -2493,8 +2493,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 9,
-      "nationwide2026Count": 9
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
     },
     "SM": {
       "code": "SM",
@@ -2533,8 +2533,8 @@
       "region": "Americas",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 19,
-      "nationwide2026Count": 19
+      "holidays2026Count": 21,
+      "nationwide2026Count": 21
     },
     "SS": {
       "code": "SS",
@@ -2543,8 +2543,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 14,
+      "nationwide2026Count": 14
     },
     "ST": {
       "code": "ST",
@@ -2585,8 +2585,8 @@
       "region": "Asia",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 10,
-      "nationwide2026Count": 10
+      "holidays2026Count": 16,
+      "nationwide2026Count": 16
     },
     "SZ": {
       "code": "SZ",
@@ -2615,8 +2615,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 9,
-      "nationwide2026Count": 9
+      "holidays2026Count": 11,
+      "nationwide2026Count": 11
     },
     "TG": {
       "code": "TG",
@@ -2625,8 +2625,8 @@
       "region": "Africa",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 11,
-      "nationwide2026Count": 11
+      "holidays2026Count": 12,
+      "nationwide2026Count": 12
     },
     "TH": {
       "code": "TH",
@@ -2719,8 +2719,8 @@
       "region": "Americas",
       "subdivisionCount": 0,
       "subdivisions": {},
-      "holidays2026Count": 12,
-      "nationwide2026Count": 12
+      "holidays2026Count": 13,
+      "nationwide2026Count": 13
     },
     "TV": {
       "code": "TV",
@@ -2743,8 +2743,8 @@
         "TW-KHH": "Kaohsiung",
         "TW-TXG": "Taichung"
       },
-      "holidays2026Count": 15,
-      "nationwide2026Count": 15
+      "holidays2026Count": 22,
+      "nationwide2026Count": 22
     },
     "TZ": {
       "code": "TZ",

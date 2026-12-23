@@ -147,9 +147,10 @@ class TestHolidaysCalendar(unittest.TestCase):
 
     def test_08_austria_9_bundeslaender_and_swiss_cantons(self) -> None:
         self.assertEqual(len(COUNTRY_CATALOG["AT"]["subdivisions"]), 9)
-        self.assertIsNotNone(is_holiday("2026-11-15", "AT", "AT-9"))  # Leopolditag Wien
-        self.assertIsNone(is_holiday("2026-11-15", "AT", "AT-5"))
-        self.assertIsNotNone(is_holiday("2026-09-24", "AT", "AT-5"))  # Rupertitag Salzburg
+        # Patron saint days are school-free only, not statutory days off
+        self.assertIsNone(is_holiday("2026-11-15", "AT", "AT-9"))
+        self.assertIsNone(is_holiday("2026-09-24", "AT", "AT-5"))
+        self.assertIsNotNone(is_holiday("2026-10-26", "AT", "AT-9"))
 
         # Swiss Cantons including Jeûne genevois (CH-GE)
         self.assertIsNotNone(is_holiday("2026-09-10", "CH", "CH-GE"))
@@ -368,6 +369,21 @@ class TestHolidaysCalendar(unittest.TestCase):
         live = fetch_nager_holidays_live("CO", year=2030, fetch_fn=lambda url: body)
         self.assertEqual([(h["date"], h["localName"]) for h in live], [("2030-01-01", "Año Nuevo")])
         self.assertTrue(live[0]["name"].isprintable())
+
+    def test_23_documented_corrections_and_no_invented_school_breaks(self) -> None:
+        def dates(cc: str, year: int) -> list[str]:
+            return [h["date"] for h in holidays_for_year(cc, year=year)]
+
+        self.assertIn("2027-03-09", dates("EG", 2027))
+        self.assertIn("2027-06-25", dates("NZ", 2027))
+        self.assertIn("2027-12-31", dates("US", 2027))
+        self.assertIn("2027-02-07", dates("KR", 2027))
+        self.assertIn("2027-02-06", dates("CN", 2027))
+        self.assertIn("2027-04-30", dates("TW", 2027))
+        self.assertNotIn("2026-11-17", dates("SK", 2026))
+        self.assertIn("2030-05-05", dates("NL", 2030))
+        self.assertEqual(school_holidays("SA", year=2027), [])
+        self.assertEqual(school_holidays("DE", "DE-NW", 2031), [])
 
 
 if __name__ == "__main__":

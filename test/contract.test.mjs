@@ -151,10 +151,10 @@ test('4. 32 Countries coverage including AT-9, CH cantons, GB nations, US, Ortho
     assert.ok(hols.length >= 4, `Expected at least 4 nationwide holidays for ${c.code}`);
   }
 
-  // Austria AT-9 (Vienna) has Leopolditag on Nov 15
-  assert.ok(isHoliday('2026-11-15', 'AT', { subdivision: 'AT-9' }));
-  assert.equal(isHoliday('2026-11-15', 'AT', { subdivision: 'AT-5' }), null);
-  assert.ok(isHoliday('2026-09-24', 'AT', { subdivision: 'AT-5' })); // Rupertitag in Salzburg
+  // Austrian patron saint days are school-free only, not statutory days off
+  assert.equal(isHoliday('2026-11-15', 'AT', { subdivision: 'AT-9' }), null);
+  assert.equal(isHoliday('2026-09-24', 'AT', { subdivision: 'AT-5' }), null);
+  assert.ok(isHoliday('2026-10-26', 'AT', { subdivision: 'AT-9' }));
 
   // Switzerland CH-GE has Jeûne genevois (Thursday after 1st Sunday of September -> 2026-09-10)
   assert.ok(isHoliday('2026-09-10', 'CH', { subdivision: 'CH-GE' }));
@@ -629,4 +629,39 @@ test('11. Live source texts are cleaned and rows without a real date are dropped
   assert.ok(!/[\p{Cc}\p{Cf}]/u.test(nager.holidays[0].name));
   const useless = await fetchNagerHolidaysLive({ country: 'CO', year: 2030, fetchImpl: reply([{ date: 'x' }]) });
   assert.equal(useless.mode, 'seed');
+});
+
+test('12. Documented corrections: missing feasts, substitutes, non-work-free days, no invented school breaks', async () => {
+  const dates = (cc, year) => holidaysForYear(cc, { year }).map((h) => h.date);
+  for (const d of ['2027-03-09', '2027-05-16']) assert.ok(dates('EG', 2027).includes(d), `EG ${d}`);
+  assert.ok(dates('NZ', 2027).includes('2027-06-25')); // Matariki
+  assert.ok(dates('US', 2027).includes('2027-12-31')); // New Year 2028 falls on a Saturday
+  assert.ok(dates('KR', 2027).includes('2027-02-07')); // Seollal, one day after China
+  assert.ok(dates('KR', 2027).includes('2027-12-27'));
+  assert.ok(dates('CN', 2027).includes('2027-02-06'));
+  assert.ok(dates('CN', 2027).includes('2027-10-05'));
+  assert.deepEqual(dates('TW', 2027).filter((d) => d.startsWith('2027-02')), [
+    '2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-28'
+  ]);
+  assert.ok(!dates('SK', 2026).includes('2026-11-17'));
+  assert.ok(dates('SK', 2024).includes('2024-11-17'));
+  assert.ok(!dates('NL', 2026).includes('2026-05-05'));
+  assert.ok(dates('NL', 2030).includes('2030-05-05'));
+
+  assert.deepEqual(schoolHolidays({ country: 'SA', year: 2027 }), []);
+  assert.deepEqual(schoolHolidays({ country: 'DE', subdivision: 'DE-NW', year: 2031 }), []);
+
+  const live = await fetchNagerHolidaysLive({
+    country: 'LU',
+    year: 2027,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => [
+        { date: '2027-01-01', name: "New Year's Day", localName: 'Neijoerschdag', types: ['Public'] },
+        { date: '2027-03-26', name: 'Good Friday', localName: 'Karfreideg', types: ['Bank'] }
+      ]
+    })
+  });
+  assert.deepEqual(live.holidays.map((h) => h.date), ['2027-01-01']);
 });
