@@ -220,11 +220,11 @@ function calc() {
 
 /* ---- Snippets ---- */
 const SN = {
-  'Node ESM': "import { holidays, isBusinessDay, addBusinessDays } from '@shadojus/open-holidays-calendar';\n\n// npm i @shadojus/open-holidays-calendar\nconst list = holidays('DE-BY', 2026);\nconsole.log(list.map(h => h.date + ' ' + h.name));\nconsole.log(addBusinessDays('2026-12-18', 5, 'DE-BY'));",
-  'CLI': "npx open-holidays-calendar holidays DE-BY 2026\nnpx open-holidays-calendar business-days between 2026-12-18 2027-01-08 --region DE-BY\nnpx open-holidays-calendar business-days add 2026-12-18 5 --region DE-BY",
-  'HTTP REST': "# npm start  (src/server.mjs)\ncurl http://127.0.0.1:8787/v1/holidays/DE/2026?subdivision=DE-BY\ncurl 'http://127.0.0.1:8787/v1/business-days/between?country=DE&subdivision=DE-BY&from=2026-12-18&to=2027-01-08'",
-  'MCP stdio': '{\n  "mcpServers": {\n    "holidays": {\n      "command": "npx",\n      "args": ["-y", "open-holidays-calendar", "--mcp"]\n    }\n  }\n}',
-  'Python': "# pip install shadojus-holidays-calendar\nfrom shadojus_holidays_calendar import holidays, add_business_days\n\nfor h in holidays('DE-BY', 2026):\n    print(h['date'], h['name'])\nprint(add_business_days('2026-12-18', 5, 'DE-BY'))"
+  'Node ESM': "// git clone https://github.com/Shadojus/open-holidays-calendar\nimport { holidaysForYear, addBusinessDays } from './open-holidays-calendar/src/index.mjs';\n\nconst list = holidaysForYear('DE', { year: 2026, subdivision: 'DE-BY' });\nconsole.log(list.map(h => h.date + ' ' + h.name));\nconsole.log(addBusinessDays('2026-12-18', 5, 'DE', { subdivision: 'DE-BY' }));",
+  'CLI': "git clone https://github.com/Shadojus/open-holidays-calendar\ncd open-holidays-calendar\nnode src/cli.mjs holidays DE 2026 --subdivision DE-BY\nnode src/cli.mjs between 2026-12-18 2027-01-08 DE --subdivision DE-BY\nnode src/cli.mjs add 2026-12-18 5 DE --subdivision DE-BY",
+  'HTTP REST': "# node src/server.mjs  (127.0.0.1:3000)\ncurl 'http://127.0.0.1:3000/v1/holidays/DE/2026?subdivision=DE-BY'\ncurl 'http://127.0.0.1:3000/v1/business-days/between?country=DE&subdivision=DE-BY&startDate=2026-12-18&endDate=2027-01-08'",
+  'MCP stdio': '{\n  "mcpServers": {\n    "holidays": {\n      "command": "node",\n      "args": ["/path/to/open-holidays-calendar/src/mcp.mjs"]\n    }\n  }\n}',
+  'Python': "# git clone https://github.com/Shadojus/open-holidays-calendar\n# pip install ./open-holidays-calendar/python\nfrom shadojus_holidays_calendar import holidays_for_year, add_business_days\n\nfor h in holidays_for_year('DE', year=2026, subdivision='DE-BY'):\n    print(h['date'], h['name'])\nprint(add_business_days('2026-12-18', 5, 'DE', subdivision='DE-BY'))"
 };
 function renderSnip(k) {
   $('#tabs').innerHTML = Object.keys(SN).map(n => '<button class="tab' + (n === k ? ' on' : '') + '" data-k="' + n + '">' + n + '</button>').join('');

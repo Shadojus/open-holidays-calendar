@@ -10,12 +10,14 @@ import os
 import subprocess
 import sys
 import unittest
+import urllib.request
 from pathlib import Path
 
 PYTHON_DIR = Path(__file__).resolve().parent.parent
 if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
+from shadojus_holidays_calendar import engine
 from shadojus_holidays_calendar import (
     ALLOWED_LIVE_HOSTS,
     COUNTRY_CATALOG,
@@ -316,6 +318,22 @@ class TestHolidaysCalendar(unittest.TestCase):
         self.assertFalse(is_business_day("2026-05-10", "AE"))
         self.assertFalse(is_business_day("2026-05-07", "IR"))
         self.assertTrue(is_business_day("2026-05-09", "IR"))
+
+    def test_21_live_url_policy_covers_redirects(self) -> None:
+        for bad in (
+            "http://ferien-api.de/x",
+            "https://evil.example.com/x",
+            "https://ferien-api.de:x@evil.example.com/x",
+            "https://ferien-api.de:8443/x",
+        ):
+            with self.assertRaises(ValueError):
+                assert_allowed_url(bad)
+        handler = engine._AllowlistedRedirectHandler()
+        req = urllib.request.Request("https://ferien-api.de/x")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/x")
+        ok = handler.redirect_request(req, None, 302, "Found", {}, "https://ferien-api.de/y")
+        self.assertEqual(ok.full_url, "https://ferien-api.de/y")
 
 
 if __name__ == "__main__":

@@ -772,6 +772,7 @@ def _apply_next_weekday_substitute(holidays: list[dict[str, Any]], country: str)
 
 # Cache for generated raw holidays per country+year
 _YEAR_HOLIDAY_CACHE: dict[str, list[dict[str, Any]]] = {}
+MAX_YEAR_CACHE_ENTRIES = 1024
 
 
 def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
@@ -1798,6 +1799,8 @@ def holidays_for_year(
     country_code, sub_code = normalize_location(country, subdivision)
     cache_key = f"{country_code}:{year}"
     if cache_key not in _YEAR_HOLIDAY_CACHE:
+        if len(_YEAR_HOLIDAY_CACHE) >= MAX_YEAR_CACHE_ENTRIES:
+            _YEAR_HOLIDAY_CACHE.pop(next(iter(_YEAR_HOLIDAY_CACHE)), None)
         _YEAR_HOLIDAY_CACHE[cache_key] = generate_country_holidays(country_code, year)
     raw = _YEAR_HOLIDAY_CACHE[cache_key]
 
@@ -2186,12 +2189,42 @@ def assert_allowed_url(url_str: str) -> urllib.parse.ParseResult:
     parsed = urllib.parse.urlparse(url_str)
     if parsed.scheme.lower() != "https":
         raise ValueError(f"Security policy violation: only HTTPS URLs are allowed (got {parsed.scheme})")
-    host = parsed.netloc.lower().split(":")[0]
+    if parsed.username or parsed.password or parsed.port:
+        raise ValueError("Security policy violation: credentials and custom ports are not allowed in live URLs")
+    host = (parsed.hostname or "").lower()
     if host not in ALLOWED_LIVE_HOSTS:
         raise ValueError(
             f"Security policy violation: host '{host}' is not in ALLOWED_LIVE_HOSTS ({', '.join(ALLOWED_LIVE_HOSTS)})"
         )
     return parsed
+
+
+MAX_LIVE_RESPONSE_BYTES = 2_000_000
+
+
+class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Re-check every redirect hop against the live host allowlist."""
+
+    max_redirections = 3
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        assert_allowed_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_live_bytes(url: str, timeout_sec: float) -> bytes:
+    """GET an allowlisted URL with checked redirects and a bounded response size."""
+    assert_allowed_url(url)
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
+    )
+    opener = urllib.request.build_opener(_AllowlistedRedirectHandler())
+    with opener.open(req, timeout=timeout_sec) as resp:
+        body = resp.read(MAX_LIVE_RESPONSE_BYTES + 1)
+    if len(body) > MAX_LIVE_RESPONSE_BYTES:
+        raise ValueError("Live response exceeds size limit")
+    return body
 
 
 def _normalize_openholidays_payload(
@@ -2263,12 +2296,7 @@ def fetch_openholidays_live(
     if fetch_fn is not None:
         body = fetch_fn(url)
     else:
-        req = urllib.request.Request(
-            url,
-            headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
-        )
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            body = resp.read()
+        body = _fetch_live_bytes(url, timeout_sec)
     data = json.loads(body.decode("utf-8"))
     if not isinstance(data, list):
         raise ValueError("Expected openholidaysapi.org response to be a JSON array")
@@ -2293,12 +2321,7 @@ def fetch_nager_holidays_live(
             if fetch_fn is not None:
                 body = fetch_fn(url)
             else:
-                req = urllib.request.Request(
-                    url,
-                    headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/2.0.0"},
-                )
-                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                    body = resp.read()
+                body = _fetch_live_bytes(url, timeout_sec)
             data = json.loads(body.decode("utf-8"))
             if isinstance(data, list) and data:
                 if country_code in authoritative:
@@ -2357,12 +2380,7 @@ def school_holidays(
                 if fetch_fn is not None:
                     body = fetch_fn(url)
                 else:
-                    req = urllib.request.Request(
-                        url,
-                        headers={"Accept": "application/json", "User-Agent": "open-holidays-calendar/1.0.0"},
-                    )
-                    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-                        body = resp.read()
+                    body = _fetch_live_bytes(url, timeout_sec)
                 data = json.loads(body.decode("utf-8"))
                 if isinstance(data, list) and data:
                     return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)

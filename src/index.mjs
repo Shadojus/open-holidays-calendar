@@ -64,6 +64,9 @@ export const ALLOWED_LIVE_HOSTS = Object.freeze([
 let _seedCache = null;
 let _sourcesCache = null;
 const _yearHolidayCache = new Map();
+const MAX_YEAR_CACHE_ENTRIES = 1024;
+const MAX_LIVE_RESPONSE_BYTES = 2_000_000;
+const MAX_LIVE_REDIRECTS = 3;
 
 /**
  * Load bundled data/seed.json once.
@@ -101,7 +104,59 @@ export function assertAllowedUrl(inputUrl) {
       `Security policy violation: host "${host}" is not in ALLOWED_LIVE_HOSTS (${ALLOWED_LIVE_HOSTS.join(', ')})`
     );
   }
+  if (parsed.username || parsed.password || parsed.port) {
+    throw new Error('Security policy violation: credentials and custom ports are not allowed in live URLs');
+  }
   return parsed;
+}
+
+async function readJsonBounded(res) {
+  const reader = res.body?.getReader?.();
+  if (!reader) return res.json();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_LIVE_RESPONSE_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error('Live response exceeds size limit');
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+}
+
+/**
+ * GET JSON from an allowlisted host. Every redirect hop is checked against the allowlist again,
+ * and time and response size are bounded.
+ * @returns {Promise<{ ok: boolean, status: number, json: any }>}
+ */
+async function fetchLiveJson(startUrl, fetchFn, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    let url = assertAllowedUrl(startUrl);
+    for (let hop = 0; hop <= MAX_LIVE_REDIRECTS; hop++) {
+      const res = await fetchFn(url.toString(), {
+        headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
+        redirect: 'manual',
+        signal: controller.signal
+      });
+      const location = res.status >= 300 && res.status < 400 ? res.headers?.get?.('location') : null;
+      if (location) {
+        await res.body?.cancel?.().catch(() => {});
+        url = assertAllowedUrl(new URL(location, url));
+        continue;
+      }
+      if (!res.ok) return { ok: false, status: res.status, json: null };
+      return { ok: true, status: res.status, json: await readJsonBounded(res) };
+    }
+    throw new Error('Too many redirects from live source');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -139,6 +194,9 @@ export function holidaysForYear(countryInput, options = {}) {
   let rawHolidays = _yearHolidayCache.get(cacheKey);
   if (!rawHolidays) {
     rawHolidays = generateCountryHolidays(country, year);
+    if (_yearHolidayCache.size >= MAX_YEAR_CACHE_ENTRIES) {
+      _yearHolidayCache.delete(_yearHolidayCache.keys().next().value);
+    }
     _yearHolidayCache.set(cacheKey, rawHolidays);
   }
 
@@ -208,15 +266,9 @@ export async function fetchNagerHolidaysLive(options = {}) {
     const url = assertAllowedUrl(
       `https://date.nager.at/api/v3/PublicHolidays/${encodeURIComponent(String(year))}/${encodeURIComponent(country)}`
     );
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetchFn(url.toString(), {
-        headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
-        signal: controller.signal
-      });
-      if (res.ok) {
-        const json = await res.json();
+      const { ok, json } = await fetchLiveJson(url, fetchFn, timeoutMs);
+      if (ok) {
         if (Array.isArray(json) && json.length > 0) {
           if (authoritative.has(country)) {
             return {
@@ -250,8 +302,6 @@ export async function fetchNagerHolidaysLive(options = {}) {
       }
     } catch {
       // Fallback to offline world catalog + algorithmic rules
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -651,21 +701,11 @@ export async function fetchOpenHolidaysLive(options = {}) {
     }
   }
   const url = assertAllowedUrl(rawUrl);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(url.toString(), {
-      headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
-      signal: controller.signal
-    });
-    if (!res.ok) {
-      throw new Error(`Upstream HTTP ${res.status} from openholidaysapi.org`);
-    }
-    const json = await res.json();
-    return normalizeOpenHolidaysPayload(json, country, subdivision, year);
-  } finally {
-    clearTimeout(timer);
+  const { ok, status, json } = await fetchLiveJson(url, fetchFn, timeoutMs);
+  if (!ok) {
+    throw new Error(`Upstream HTTP ${status} from openholidaysapi.org`);
   }
+  return normalizeOpenHolidaysPayload(json, country, subdivision, year);
 }
 
 /**
@@ -713,28 +753,18 @@ export async function fetchSchoolHolidays(options = {}) {
         `https://ferien-api.de/api/v1/holidays/${encodeURIComponent(stateShort)}/${encodeURIComponent(String(year))}`
       );
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-          const res = await fetchFn(url.toString(), {
-            headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
-            signal: controller.signal
-          });
-          if (res.ok) {
-            const json = await res.json();
-            const windows = normalizeFerienApiPayload(json, country, `DE-${stateShort}`, year);
-            if (windows.length > 0) {
-              return {
-                country,
-                subdivision: `DE-${stateShort}`,
-                year,
-                mode: 'live',
-                windows
-              };
-            }
+        const { ok, json } = await fetchLiveJson(url, fetchFn, timeoutMs);
+        if (ok) {
+          const windows = normalizeFerienApiPayload(json, country, `DE-${stateShort}`, year);
+          if (windows.length > 0) {
+            return {
+              country,
+              subdivision: `DE-${stateShort}`,
+              year,
+              mode: 'live',
+              windows
+            };
           }
-        } finally {
-          clearTimeout(timer);
         }
       } catch {
         // Fallback to openholidaysapi.org or offline seed on network error or timeout

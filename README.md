@@ -90,6 +90,8 @@ node src/cli.mjs school --country DE --subdivision DE-BY --year 2026
 PORT=3000 node src/server.mjs
 ```
 
+The server binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` (or `--host` on the CLI) only when it should be reachable from other machines, and put a TLS reverse proxy in front.
+
 - `GET /health` — Service health check
 - `GET /openapi.json` — OpenAPI 3.1.0 specification
 - `GET /v1/countries` — Supported countries, subdivisions, and statutory sources
@@ -110,6 +112,12 @@ Exposes tools `list_countries`, `holidays_for_year`, `check_date`, `business_day
 ### Python Package (`shadojus-holidays-calendar`)
 
 See [`python/README.md`](python/README.md) for the zero-dependency Python stdlib library and CLI.
+
+---
+
+## Installation & Security
+
+Install from this repository. The package is not published on npm or PyPI, so do not install a package of the same name from a registry. Please report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md).
 
 ---
 

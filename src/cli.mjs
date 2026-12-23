@@ -45,7 +45,8 @@ Flags:
   --live                           Allow live HTTPS fetch from ferien-api.de / openholidaysapi.org
   --json                           Emit machine-readable JSON output
   --mcp                            Launch MCP 2024-11-05 JSON-RPC 2.0 server over stdio
-  --serve [--port 3000]            Launch HTTP REST API server
+  --serve [--port 3000]            Launch HTTP REST API server (loopback only)
+  --host <ADDRESS>                 Bind address for --serve (default: 127.0.0.1)
   --version, -v                    Print version
   --help, -h                       Show this help text
 `.trim();
@@ -64,7 +65,8 @@ function parseFlags(argv) {
     subdivision: null,
     country: null,
     year: null,
-    port: 3000
+    port: 3000,
+    host: '127.0.0.1'
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -100,6 +102,14 @@ function parseFlags(argv) {
       } else {
         unknownFlags.push(arg);
       }
+    } else if (arg === '--host') {
+      if (argv[i + 1] && !argv[i + 1].startsWith('-')) {
+        flags.host = argv[++i];
+      } else {
+        unknownFlags.push(arg);
+      }
+    } else if (arg.startsWith('--host=')) {
+      flags.host = arg.slice(arg.indexOf('=') + 1) || '127.0.0.1';
     } else if (arg.startsWith('--subdivision=') || arg.startsWith('--sub=')) {
       flags.subdivision = arg.slice(arg.indexOf('=') + 1);
     } else if (arg.startsWith('--country=')) {
@@ -142,10 +152,10 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (flags.serve || positional[0] === 'serve') {
     const server = createServer();
-    server.listen(flags.port, () => {
+    server.listen(flags.port, flags.host, () => {
       const addr = server.address();
       const boundPort = typeof addr === 'object' && addr ? addr.port : flags.port;
-      console.log(`@shadojus/open-holidays-calendar listening on http://localhost:${boundPort}`);
+      console.log(`@shadojus/open-holidays-calendar listening on http://${flags.host}:${boundPort}`);
     });
     return 0;
   }
