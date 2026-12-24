@@ -78,6 +78,30 @@ WEEKDAY_NAME_TO_INT: dict[str, int] = {
 }
 
 
+MIN_YEAR = 1900
+MAX_YEAR = 2199
+
+
+def resolve_year(value: Any = None) -> int:
+    """Validate a year for the holiday rules. Without a value the current UTC year is used."""
+    if value is None or value == "":
+        return min(MAX_YEAR, max(MIN_YEAR, datetime.datetime.now(datetime.timezone.utc).year))
+    year = int(value) if isinstance(value, str) and re.fullmatch(r"\s*\d{1,4}\s*", value) else value
+    if isinstance(year, bool) or not isinstance(year, int) or not MIN_YEAR <= year <= MAX_YEAR:
+        raise ValueError(f"Year must be an integer between {MIN_YEAR} and {MAX_YEAR}, got {value}")
+    return year
+
+
+def _resolve_weekend(custom: Any, country_code: str) -> tuple[int, ...]:
+    """A custom weekend: weekday numbers 0 (Monday) to 6 (Sunday), and at least one working day left."""
+    if custom is None:
+        return tuple(COUNTRY_CATALOG[country_code]["weekend"])
+    days = tuple(custom)
+    if not all(isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6 for d in days) or len(set(days)) >= 7:
+        raise ValueError("weekend must list weekday numbers 0 (Monday) to 6 (Sunday) and leave a working day")
+    return days
+
+
 def parse_date(value: DateInput) -> datetime.date:
     """Parse a date string (YYYY-MM-DD) or datetime.date instance into a datetime.date."""
     if isinstance(value, datetime.datetime):
@@ -963,7 +987,7 @@ def _apply_rule_corrections(country: str, Y: int, items: list[dict[str, Any]]) -
 
 def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
     """Statutory holidays of a country and year, including the documented corrections."""
-    Y = int(year)
+    Y = resolve_year(year)
     items = apply_holiday_corrections(country, Y, _generate_base_holidays(country, Y))
     own = [h for h in items if h["date"][:4] == f"{Y:04d}"]
     # New Year's Day on a Saturday is observed on 31 December, which belongs to this year's list.
@@ -971,14 +995,12 @@ def generate_country_holidays(country: str, year: int) -> list[dict[str, Any]]:
         following = apply_holiday_corrections(country, Y + 1, _generate_base_holidays(country, Y + 1))
         own += [h for h in following if h["date"][:4] == f"{Y:04d}"]
         return _apply_dated_corrections(country, Y, _dedup_and_sort(own))
-    return own
+    return _dedup_and_sort(own)  # always date, then name: the same order as the Node.js engine
 
 
 def _generate_base_holidays(country: str, year: int) -> list[dict[str, Any]]:
     """Deterministic statutory holiday rules generator for a country and year."""
-    Y = int(year)
-    if Y < 1900 or Y > 2199:
-        raise ValueError(f"Year must be between 1900 and 2199, got {year}")
+    Y = resolve_year(year)
 
     easter = gregorian_easter(Y)
     ortho_easter = orthodox_easter(Y)
@@ -1982,15 +2004,22 @@ def _evaluate_catalog_rules(
 
 
 def list_countries() -> list[dict[str, Any]]:
-    """Return catalog metadata for all supported countries and their subdivisions."""
+    """Return catalog metadata for all supported countries and their subdivisions.
+
+    `weekend` uses Python's weekday numbers (0 = Monday .. 6 = Sunday), like every weekend argument of this
+    library. The JSON output of the CLI uses 0 = Sunday .. 6 = Saturday, as the Node.js surfaces do.
+    """
     result = []
     for code, c in COUNTRY_CATALOG.items():
         result.append({
             "code": c["code"],
             "name": c["name"],
+            "nameDe": c.get("nameDe") or c["name"],
             "localName": c["localName"],
             "region": c["region"],
             "weekend": tuple(c["weekend"]),
+            "nager": bool(c.get("nager")),
+            "openHolidays": bool(c.get("openHolidays")),
             "subdivisionCount": len(c["subdivisions"]),
             "subdivisions": dict(c["subdivisions"]),
         })
@@ -1999,16 +2028,18 @@ def list_countries() -> list[dict[str, Any]]:
 
 def holidays_for_year(
     country: str,
-    year: int = 2026,
+    year: int | None = None,
     subdivision: str | None = None,
     include_regional_all: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Compute statutory public holidays for a country (and optional subdivision) in a given year.
+    Without a year the current UTC year is used.
     Returns sorted list of dicts with:
       date, name, localName, country, subdivision, nationwide, type, rule
     """
     country_code, sub_code = normalize_location(country, subdivision)
+    year = resolve_year(year)
     cache_key = f"{country_code}:{year}"
     if cache_key not in _YEAR_HOLIDAY_CACHE:
         if len(_YEAR_HOLIDAY_CACHE) >= MAX_YEAR_CACHE_ENTRIES:
@@ -2064,7 +2095,7 @@ def is_business_day(
     """
     dt = parse_date(d)
     country_code, sub_code = normalize_location(country, subdivision)
-    wknd = weekend if weekend is not None else COUNTRY_CATALOG[country_code]["weekend"]
+    wknd = _resolve_weekend(weekend, country_code)
     if dt.weekday() in wknd:
         return False
     return is_holiday(dt, country_code, subdivision=sub_code) is None
@@ -2106,7 +2137,9 @@ def add_business_days(
     Returns ISO string YYYY-MM-DD.
     """
     dt = parse_date(d)
-    offset = int(days)
+    if isinstance(days, bool) or not isinstance(days, int):
+        raise TypeError(f"Expected integer business days offset, got {days}")
+    offset = days
     country_code, sub_code = normalize_location(country, subdivision)
 
     if offset == 0:
@@ -2140,7 +2173,7 @@ def business_days_between(
     s_dt = parse_date(start_date)
     e_dt = parse_date(end_date)
     country_code, sub_code = normalize_location(country, subdivision)
-    wknd = weekend if weekend is not None else COUNTRY_CATALOG[country_code]["weekend"]
+    wknd = _resolve_weekend(weekend, country_code)
 
     if s_dt == e_dt and not inclusive:
         return {
@@ -2239,10 +2272,10 @@ def business_days_between(
     }
 
 
-def subdivision_matrix(country: str = "DE", year: int = 2026) -> dict[str, Any]:
-    """Compare statutory holidays across all subdivisions of a country."""
+def subdivision_matrix(country: str = "DE", year: int | None = None) -> dict[str, Any]:
+    """Compare statutory holidays across all subdivisions of a country (default: current UTC year)."""
     country_code, _ = normalize_location(country)
-    Y = int(year)
+    Y = resolve_year(year)
     info = COUNTRY_CATALOG[country_code]
     sub_codes = list(info["subdivisions"].keys())
     all_holidays = generate_country_holidays(country_code, Y)
@@ -2336,7 +2369,7 @@ def _live_region_codes(values: Any) -> list[str]:
 
 
 def _normalize_ferien_api_payload(
-    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
+    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int | None = None
 ) -> list[dict[str, Any]]:
     results = []
     for item in payload:
@@ -2408,7 +2441,7 @@ def _fetch_live_bytes(url: str, timeout_sec: float) -> bytes:
 
 
 def _normalize_openholidays_payload(
-    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int = 2026
+    payload: list[dict[str, Any]], country: str = "DE", subdivision: str | None = None, year: int | None = None
 ) -> list[dict[str, Any]]:
     world = load_world_catalog()
     mapped_sub = (world.get("ohSubAliasMap") or {}).get(subdivision, subdivision) if subdivision else None
@@ -2433,24 +2466,26 @@ def _normalize_openholidays_payload(
         else:
             name_text = _live_text(names, "School Holiday")
             local_text = name_text
-        results.append({
-            "country": country,
-            "subdivision": subdivision or (subs[0] if subs else f"{country}-ALL"),
-            "year": int(start_raw[:4]),
-            "name": name_text,
-            "localName": local_text,
-            "startDate": start_raw,
-            "endDate": end_raw,
-            "nationwide": bool(item.get("nationwide")),
-            "source": "openholidaysapi.org",
-        })
+        # Asked for one region: one record for it. Otherwise one record per region the window applies to.
+        for region in ([subdivision] if subdivision else subs or [None]):
+            results.append({
+                "country": country,
+                "subdivision": region,
+                "year": int(start_raw[:4]),
+                "name": name_text,
+                "localName": local_text,
+                "startDate": start_raw,
+                "endDate": end_raw,
+                "nationwide": bool(item.get("nationwide")),
+                "source": "openholidaysapi.org",
+            })
     return results
 
 
 def fetch_openholidays_live(
     country: str = "DE",
     subdivision: str | None = None,
-    year: int = 2026,
+    year: int | None = None,
     endpoint: str = "SchoolHolidays",
     language_iso_code: str = "EN",
     timeout_sec: float = 15.0,
@@ -2459,7 +2494,7 @@ def fetch_openholidays_live(
     """Fetch live school or public holidays from allowlisted openholidaysapi.org."""
     ep = "PublicHolidays" if endpoint == "PublicHolidays" else "SchoolHolidays"
     country_code, sub_code = normalize_location(country, subdivision)
-    Y = int(year)
+    Y = resolve_year(year)
     lang = language_iso_code.strip().upper() or "EN"
     world = load_world_catalog()
     valid_oh_subs = (world.get("ohValidSubs") or {}).get(country_code) or []
@@ -2489,13 +2524,13 @@ def fetch_openholidays_live(
 def fetch_nager_holidays_live(
     country: str = "DE",
     subdivision: str | None = None,
-    year: int = 2026,
+    year: int | None = None,
     timeout_sec: float = 15.0,
     fetch_fn: Callable[[str], bytes] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch live public holidays from allowlisted date.nager.at with offline fallback."""
     country_code, sub_code = normalize_location(country, subdivision)
-    Y = int(year)
+    Y = resolve_year(year)
     authoritative = {"DE", "AT", "CH", "GB", "US", "JP"}
     if COUNTRY_CATALOG[country_code].get("nager"):
         url = f"https://date.nager.at/api/v3/PublicHolidays/{Y}/{urllib.parse.quote(country_code)}"
@@ -2545,7 +2580,7 @@ def fetch_nager_holidays_live(
 def school_holidays(
     country: str = "DE",
     subdivision: str | None = None,
-    year: int = 2026,
+    year: int | None = None,
     live: bool = False,
     timeout_sec: float = 15.0,
     fetch_fn: Callable[[str], bytes] | None = None,
@@ -2553,15 +2588,16 @@ def school_holidays(
     """
     Retrieve school holiday windows for a country/subdivision/year.
     Uses offline seed data by default and returns an empty list when no dates are known.
-    When live=True, fetches from ferien-api.de (for DE) and/or openholidaysapi.org (allowlisted HTTPS) with offline fallback.
+    Without a subdivision the windows of all regions are returned; without a year the current UTC year is used.
+    When live=True, fetches from ferien-api.de (for a German state) and/or openholidaysapi.org (allowlisted HTTPS)
+    with offline fallback.
     """
-    eff_sub = subdivision if subdivision is not None else ("DE-BY" if str(country).strip().upper() == "DE" else None)
-    country_code, sub_code = normalize_location(country, eff_sub)
-    Y = int(year)
+    country_code, sub_code = normalize_location(country, subdivision)
+    Y = resolve_year(year)
 
     if live:
-        if country_code == "DE":
-            state_short = sub_code.replace("DE-", "") if sub_code else "BY"
+        if country_code == "DE" and sub_code:
+            state_short = sub_code.replace("DE-", "")
             url = f"https://ferien-api.de/api/v1/holidays/{urllib.parse.quote(state_short)}/{Y}"
             assert_allowed_url(url)
             try:
@@ -2571,15 +2607,14 @@ def school_holidays(
                     body = _fetch_live_bytes(url, timeout_sec)
                 data = json.loads(body.decode("utf-8"))
                 if isinstance(data, list) and data:
-                    return _normalize_ferien_api_payload(data, country_code, f"DE-{state_short}", Y)
+                    return _normalize_ferien_api_payload(data, country_code, sub_code, Y)
             except Exception:
                 pass
 
         try:
-            target_sub = (sub_code or "DE-BY") if country_code == "DE" else sub_code
             oh_windows = fetch_openholidays_live(
                 country=country_code,
-                subdivision=target_sub,
+                subdivision=sub_code,
                 year=Y,
                 endpoint="SchoolHolidays",
                 timeout_sec=timeout_sec,

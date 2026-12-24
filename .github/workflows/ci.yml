@@ -1,6 +1,9 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -22,6 +25,9 @@ jobs:
 
       - name: Check data consistency
         run: node tools/build-data.mjs --check
+
+      - name: Check explorer data
+        run: node tools/build-docs-data.mjs --check
 
       - name: Run contract tests
         run: node --test test/contract.test.mjs

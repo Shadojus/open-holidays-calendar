@@ -2,21 +2,32 @@
 """Maintainer tool: rebuild data/holiday-dates.json (dated corrections, national and regional).
 
 Development only, never needed at runtime:
-    pip install holidays==0.111            # python-holidays, MIT: the reference
-    npm install date-holidays              # cross-check only, nothing is copied from it
+    pip install holidays==0.111 python-dateutil   # python-holidays, MIT: the reference
+    npm install --no-save date-holidays           # cross-check only, nothing is copied from it
+    node tools/build-cross-check.mjs cross.json
     python tools/build-holiday-dates.py --cross-check cross.json
 
 cross.json maps an ISO country or region code ("CH", "CH-ZH") to {"YYYY-MM-DD": "name"} for public
-holidays. A national day changes only if both sources disagree with this package, or if the country is
-listed in REFERENCE_LED. A region gains the days of the reference and loses a day only if neither source
-lists it, so days that apply in most of a region stay.
+holidays.
+
+National days:
+- A day off that the reference lists as public is added: substitute days, bridge days and days decreed
+  for a single year are exactly what no rule can derive.
+- A day of this package that the reference does not list as public is removed when the reference files
+  it under a faith or community only, when the reference moves that day off to another date (moving feasts, days observed on
+  another weekday), or when the second source does not list it either (also when the second source does not
+  know the country). Days that the reference lists as customary (public sector, banks, optional) stay.
+- Countries in REFERENCE_LED follow the reference completely.
+
+A region gains the days of the reference and loses a day only if neither source lists it, so days that
+apply in most of a region stay.
 """
 import argparse
 import json
 import re
 import subprocess
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import holidays
@@ -28,10 +39,9 @@ TARGETS = [ROOT / "data" / "holiday-dates.json",
 YEARS = range(2025, 2031)
 # Lunar and observation-based calendars that the bundled rules cannot infer.
 REFERENCE_LED = {"IN", "NP", "LK", "IR", "BD", "PK", "BN", "MY"}
-# Curated by hand elsewhere in this package, or not comparable (UA lists nothing under martial law).
-SKIP = {"DE", "AT", "CN", "KR", "KP", "TW", "HK", "UA"}
+# Curated from the statutes in src/rules.mjs, or not comparable (UA lists nothing under martial law).
+SKIP = {"DE", "AT", "UA"}
 SKIP_REGIONS = {"GB"}
-CONFIRMED = {("IT", "10-04")}  # St Francis, national again from 2026
 NOT_A_DAY_OFF = {"IT": {"Easter Sunday", "National Unity Day"}}
 FEDERAL_LIST = {"CA"}  # national list = Canada Labour Code, provinces differ
 # Not in the gazetted list of the Government of India for these years, only observed by states.
@@ -41,6 +51,13 @@ SWISS_BERCHTOLD = {"CH-ZH", "CH-OW", "CH-GL", "CH-ZG", "CH-FR", "CH-SO", "CH-SH"
 SWISS_MONDAYS = {"CH-OW", "CH-NW", "CH-ZG", "CH-FR"}  # Easter Monday, Whit Monday, St Stephen's Day
 ONLY_ONE_MUNICIPALITY = {("CH-NE", "Corpus Christi")}
 REGION_ALIAS = {"NZ-AKL": "AUK"}
+# Categories of the reference that mean a customary day off beyond the statutory minimum.
+GENERAL_CATEGORIES = {"government", "de_facto", "optional", "bank"}
+MOVING_RULE = re.compile(r"hijri|lunar|hebrew|astronomical|solar_term")
+MOVING_NAME = re.compile(
+    r"eid|ramadan|adha|fitr|mawlid|maulid|milad|prophet|muharram|islamic|ashura|isra|arafa|hari raya|bayram|"
+    r"bajram|tabaski|korit|diwali|deepavali|vesak|wesak|buddha|lunar|chinese new year|spring festival|"
+    r"mid-autumn|dragon boat|holi\b|thaipusam|losar|tsagaan|poya|nyepi|pchum|songkran", re.I)
 ESTIMATED = re.compile(r"\s*\((?:([^()]*)[,،、] ?)?[^()]*\)$")  # last bracket, in any language
 
 
@@ -79,13 +96,41 @@ def reference(country, year, region=None):
     return out
 
 
+def other_categories(country, year):
+    """Days outside the public list: (public sector and customary days off, days of a faith or community only)."""
+    general, group = set(), set()
+    for category in holidays.country_holidays(country).supported_categories:
+        if category == "public":
+            continue
+        listed = holidays.country_holidays(country, years=year, categories=(category,))
+        days = {d.strftime("%m-%d") for d in listed if d.year == year}
+        (general if category in GENERAL_CATEGORIES else group).update(days)
+    return general, group - general
+
+
+def moved_days(country, year):
+    """Calendar dates whose day off the reference moves to another day, so the date itself is a working day."""
+    try:
+        plain = holidays.country_holidays(country, years=year, observed=False)
+    except Exception:
+        return set()
+    return ({d.strftime("%m-%d") for d in plain if d.year == year}
+            - {d.strftime("%m-%d") for d in holidays.country_holidays(country, years=year) if d.year == year})
+
+
+def near(day, year, others, span=3):
+    """Is one of `others` (MM-DD) within `span` days of `day`?"""
+    base = date(year, int(day[:2]), int(day[3:]))
+    return any(0 < abs((date(year, int(o[:2]), int(o[3:])) - base).days) <= span for o in others)
+
+
 def own_rules():
     script = """
       import { COUNTRY_CATALOG, generateCountryHolidays } from './src/rules.mjs';
       const out = {};
       for (const [cc, c] of Object.entries(COUNTRY_CATALOG)) {
         out[cc] = { regions: Object.keys(c.subdivisions || {}), years: {} };
-        for (let y = %d; y <= %d; y++) out[cc].years[y] = generateCountryHolidays(cc, y).map((h) => [h.date.slice(5), h.subdivisions]);
+        for (let y = %d; y <= %d; y++) out[cc].years[y] = generateCountryHolidays(cc, y).map((h) => [h.date.slice(5), h.subdivisions, h.rule, h.name]);
       }
       process.stdout.write(JSON.stringify(out));
     """ % (YEARS[0], YEARS[-1])
@@ -107,24 +152,29 @@ def year_table(cc, year, regions, own, second, second_region):
     # A day that at least half of the regions keep stays in the national list and only gains exceptions.
     votes = Counter(d for full, days in per_region.items() for d in set(days) | second_region(full))
     regional = {d for d, n in votes.items() if cc in FEDERAL_LIST or 2 * n >= len(per_region)}
-    ours = {d for d, subs in own if not subs}
+    ours = {d for d, subs, *_ in own if not subs}
+    moving = {d for d, subs, rule, name in own if not subs and (MOVING_RULE.match(rule) or MOVING_NAME.search(name))}
+    general, group_only = other_categories(cc, year)
+    new = set(ref) - ours
+    moved_away = moved_days(cc, year)
     drop, add = {}, []
     target = set(ours)
     for day in sorted(ours | set(ref)):
-        checked = cc in REFERENCE_LED or (cc, day) in CONFIRMED
-        if day not in ours and day in ref and (checked or (second and day in second)):
+        if day in new:
             target.add(day)
             en, local, est = ref[day]
             add.append([day, en, local, 0, int(est)])
-        elif day in ours and day not in ref and day not in regional and (cc in REFERENCE_LED
-                                                                            or (second and day not in second)):
+        elif day not in ref and day not in regional and (
+                cc in REFERENCE_LED
+                or day in group_only
+                or (day not in general and (day not in second or day in moved_away or (day in moving and near(day, year, new))))):
             target.discard(day)
             drop[day] = 0
     if per_region:
         known = set(ref).union(*per_region.values())
         missing, extra = defaultdict(list), defaultdict(list)
         for full, days in per_region.items():
-            have = target | {d for d, subs in own if subs and full in subs and drop.get(d) != 0}
+            have = target | {d for d, subs, *_ in own if subs and full in subs and drop.get(d) != 0}
             for day, entry in days.items():
                 if day not in have and not (day in ref and day not in target):
                     missing[(day, *entry)].append(full)
@@ -136,7 +186,7 @@ def year_table(cc, year, regions, own, second, second_region):
         for (day, en, local, est), subs in missing.items():
             add.append([day, en, local, subs, int(est)])
     for day, *_, subs, _est in add:  # a new national entry replaces regional entries of the same day
-        if not subs and any(d == day and regions_of for d, regions_of in own):
+        if not subs and any(d == day and regions_of for d, regions_of, *_ in own):
             drop.setdefault(day, 0)
     table = {}
     if drop:

@@ -13,6 +13,7 @@ import sys
 from typing import Sequence
 
 from .engine import (
+    COUNTRY_CATALOG,
     add_business_days,
     business_days_between,
     gregorian_easter,
@@ -24,12 +25,12 @@ from .engine import (
     normalize_location,
     orthodox_easter,
     parse_date,
+    resolve_year,
     school_holidays,
     subdivision_matrix,
     to_iso_date,
 )
-
-__version__ = "1.0.0"
+from .version import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     # holidays
     p_hols = subparsers.add_parser("holidays", help="List statutory public holidays for a country/year")
     p_hols.add_argument("country", nargs="?", default="DE", help="ISO country code (e.g. DE, US, GB-ENG)")
-    p_hols.add_argument("year", nargs="?", type=int, default=2026, help="Target calendar year (default: 2026)")
+    p_hols.add_argument("year", nargs="?", type=int, default=None, help="Target calendar year (default: current year)")
     p_hols.add_argument("-s", "--sub", "--subdivision", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY, AT-9)")
     p_hols.add_argument("--json", action="store_true", help="Emit JSON")
 
@@ -81,19 +82,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_school = subparsers.add_parser("school", help="Get school holiday windows")
     p_school.add_argument("--country", "-c", default="DE", help="Country code (default: DE)")
     p_school.add_argument("--subdivision", "--sub", "-s", dest="subdivision", default=None, help="Subdivision code (e.g. DE-BY)")
-    p_school.add_argument("--year", "-y", type=int, default=2026, help="Target year (default: 2026)")
-    p_school.add_argument("--live", action="store_true", help="Allow live HTTPS fetch from ferien-api.de")
+    p_school.add_argument("--year", "-y", type=int, default=None, help="Target year (default: current year)")
+    p_school.add_argument("--live", action="store_true", help="Allow live HTTPS fetch from ferien-api.de / openholidaysapi.org")
     p_school.add_argument("--json", action="store_true", help="Emit JSON")
 
     # easter
     p_easter = subparsers.add_parser("easter", help="Compute Gregorian & Orthodox Easter Sunday")
-    p_easter.add_argument("year", nargs="?", type=int, default=2026, help="Target year (default: 2026)")
+    p_easter.add_argument("year", nargs="?", type=int, default=None, help="Target year (default: current year)")
     p_easter.add_argument("--json", action="store_true", help="Emit JSON")
 
     # matrix
     p_matrix = subparsers.add_parser("matrix", help="Subdivision statutory holidays comparison matrix")
     p_matrix.add_argument("country", nargs="?", default="DE", help="Country code (default: DE)")
-    p_matrix.add_argument("year", nargs="?", type=int, default=2026, help="Target year (default: 2026)")
+    p_matrix.add_argument("year", nargs="?", type=int, default=None, help="Target year (default: current year)")
     p_matrix.add_argument("--json", action="store_true", help="Emit JSON")
 
     return parser
@@ -110,10 +111,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     use_json = getattr(args, "json", False)
 
     try:
+        if hasattr(args, "year"):
+            args.year = resolve_year(args.year)
         if args.command == "countries":
             countries = list_countries()
             if use_json:
-                print(json.dumps({"count": len(countries), "countries": countries}, indent=2, ensure_ascii=False))
+                # JSON follows the shared contract of all surfaces: weekend as 0 = Sunday .. 6 = Saturday.
+                shared = [{**c, "weekend": [(d + 1) % 7 for d in c["weekend"]]} for c in countries]
+                print(json.dumps({"count": len(shared), "countries": shared}, indent=2, ensure_ascii=False))
             else:
                 for c in countries:
                     print(f"{c['code']:<4} {c['name']:<24} ({c['subdivisionCount']} subdivisions)")
@@ -144,10 +149,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             hol = is_holiday(iso, country, subdivision=sub)
             biz = is_business_day(iso, country, subdivision=sub)
             next_biz = next_business_day(iso, country, subdivision=sub)
+            weekday = parse_date(iso).weekday()
             payload = {
                 "date": iso,
                 "country": country,
                 "subdivision": sub,
+                "dayOfWeek": (weekday + 1) % 7,  # 0 = Sunday, as on the Node.js surfaces
+                "isWeekend": weekday in COUNTRY_CATALOG[country]["weekend"],
                 "isHoliday": hol is not None,
                 "isBusinessDay": biz,
                 "holiday": hol,
@@ -205,7 +213,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 live=args.live,
             )
             country, sub = normalize_location(args.country, args.subdivision)
-            mode = "live" if args.live else "seed/offline"
+            live_sources = {"ferien-api.de", "openholidaysapi.org"}
+            mode = "live" if any(w.get("source") in live_sources for w in windows) else "seed"
             if use_json:
                 print(json.dumps({
                     "country": country,
@@ -219,7 +228,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 loc = sub or country
                 print(f"School holidays for {loc} ({args.year}) [{mode}]:")
                 for w in windows:
-                    print(f"  {w.get('startDate')} .. {w.get('endDate')}  {w.get('name')}")
+                    region = "" if sub else f"  [{w.get('subdivision') or country}]"
+                    print(f"  {w.get('startDate')} .. {w.get('endDate')}  {w.get('name')}{region}")
             return 0
 
         elif args.command == "easter":

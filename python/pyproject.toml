@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shadojus-holidays-calendar"
-version = "1.0.0"
+version = "1.1.0"
 description = "Zero-dependency deterministic worldwide public holidays (subdivision-level), school breaks & business-day SLA calculator."
 readme = "README.md"
 license = { text = "MIT" }

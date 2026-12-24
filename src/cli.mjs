@@ -17,13 +17,18 @@ import {
   gregorianEaster,
   orthodoxEaster,
   normalizeLocation,
-  parseIsoDate
+  parseIsoDate,
+  dayOfWeek,
+  subdivisionMatrix,
+  resolveYear,
+  VERSION,
+  COUNTRY_CATALOG
 } from './index.mjs';
 import { startMcpStdio } from './mcp.mjs';
 import { createServer } from './server.mjs';
 
 const HELP_TEXT = `
-@shadojus/open-holidays-calendar v1.0.0
+@shadojus/open-holidays-calendar v${VERSION}
 Deterministic Worldwide Public Holidays (Subdivision-Level), School Breaks & Business-Day Calculator
 
 Usage:
@@ -36,11 +41,12 @@ Commands:
   between <start> <end> <country> [--subdivision] Calculate net business days between two dates
   add <date> <days> <country> [--subdivision]     Add/subtract N business days from a start date
   school [--country DE] [--subdivision DE-BY]     Get school holiday windows (--year YYYY, --live)
-  easter <year>                                   Compute Gregorian & Orthodox Easter Sunday
+  matrix [country] [year]                         Compare holidays across all subdivisions of a country
+  easter [year]                                   Compute Gregorian & Orthodox Easter Sunday
 
 Flags:
   --subdivision, --sub, -s <CODE>  ISO 3166-2 subdivision code (e.g. DE-BY, AT-9, CH-ZH, GB-SCT)
-  --year, -y <YYYY>                Target year (default: 2026)
+  --year, -y <YYYY>                Target year (default: current year)
   --inclusive                      Include endDate when running 'between'
   --live                           Allow live HTTPS fetch from ferien-api.de / openholidaysapi.org
   --json                           Emit machine-readable JSON output
@@ -141,7 +147,7 @@ export async function runCli(argv = process.argv.slice(2)) {
   }
 
   if (flags.version) {
-    console.log('1.0.0');
+    console.log(VERSION);
     return 0;
   }
 
@@ -176,7 +182,7 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (cmd === 'holidays') {
     const countryArg = positional[1] || flags.country || 'DE';
-    const yearArg = positional[2] ? Number(positional[2]) : flags.year || 2026;
+    const yearArg = resolveYear(positional[2] ?? flags.year);
     const { country, subdivision } = normalizeLocation(countryArg, flags.subdivision);
     const holidays = holidaysForYear(country, { year: yearArg, subdivision });
     if (flags.json) {
@@ -203,10 +209,13 @@ export async function runCli(argv = process.argv.slice(2)) {
     const holiday = isHoliday(iso, country, { subdivision });
     const biz = isBusinessDay(iso, country, { subdivision });
     const nextBiz = nextBusinessDay(iso, country, { subdivision });
+    const dow = dayOfWeek(iso);
     const payload = {
       date: iso,
       country,
       subdivision,
+      dayOfWeek: dow,
+      isWeekend: COUNTRY_CATALOG[country].weekend.includes(dow),
       isHoliday: holiday !== null,
       isBusinessDay: biz,
       holiday,
@@ -248,7 +257,7 @@ export async function runCli(argv = process.argv.slice(2)) {
     const dateArg = positional[1];
     const daysArg = Number(positional[2]);
     const countryArg = positional[3] || flags.country || 'DE';
-    if (!dateArg || !Number.isFinite(daysArg)) {
+    if (!dateArg || !Number.isInteger(daysArg)) {
       console.error('Usage: open-holidays-calendar add <YYYY-MM-DD> <days> <country> [--subdivision CODE]');
       return 1;
     }
@@ -265,11 +274,8 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (cmd === 'school') {
     const countryArg = flags.country || positional[1] || 'DE';
-    const subArg =
-      flags.subdivision ||
-      positional[2] ||
-      (String(countryArg).trim().toUpperCase() === 'DE' ? 'DE-BY' : null);
-    const yearArg = flags.year || (positional[3] ? Number(positional[3]) : 2026);
+    const subArg = flags.subdivision || positional[2] || null;
+    const yearArg = resolveYear(flags.year ?? positional[3]);
     const res = await fetchSchoolHolidays({
       country: countryArg,
       subdivision: subArg,
@@ -281,14 +287,28 @@ export async function runCli(argv = process.argv.slice(2)) {
     } else {
       console.log(`School holidays for ${res.subdivision || res.country} (${res.year}) [${res.mode}]:`);
       for (const w of res.windows) {
-        console.log(`  ${w.startDate} .. ${w.endDate}  ${w.name}`);
+        const region = res.subdivision ? '' : `  [${w.subdivision || res.country}]`;
+        console.log(`  ${w.startDate} .. ${w.endDate}  ${w.name}${region}`);
+      }
+    }
+    return 0;
+  }
+
+  if (cmd === 'matrix') {
+    const result = subdivisionMatrix(positional[1] || flags.country || 'DE', resolveYear(positional[2] ?? flags.year));
+    if (flags.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(`Subdivision matrix for ${result.country} (${result.year}):`);
+      for (const [sub, count] of Object.entries(result.totalsBySubdivision)) {
+        console.log(`  ${sub}: ${count} holidays`);
       }
     }
     return 0;
   }
 
   if (cmd === 'easter') {
-    const yearArg = Number(positional[1] || flags.year || 2026);
+    const yearArg = Number(positional[1] ?? flags.year ?? resolveYear());
     const payload = {
       year: yearArg,
       gregorianEaster: gregorianEaster(yearArg),

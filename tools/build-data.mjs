@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * Deterministic seed builder & validator for @shadojus/open-holidays-calendar.
- * Builds data/seed.json with school holiday windows across all 16 German Bundesländer
- * (2025-2027) and European reference subdivisions, plus statutory holiday summary counts.
+ * Builds data/seed.json with the school holiday windows of all 16 German Länder (2026-2027, KMK) and
+ * reference windows for Vienna and Zurich, plus statutory holiday summary counts.
  * Usage:
- *   node tools/build-data.mjs          # generates data/seed.json
- *   node tools/build-data.mjs --check  # verifies data/seed.json is valid and up-to-date
+ *   node tools/build-data.mjs          # generates data/seed.json and the copy in the Python package
+ *   node tools/build-data.mjs --check  # fails unless both are up to date and the Python data copies match
  */
 
 import fs from 'node:fs';
@@ -25,105 +25,92 @@ const PY_SEED_PATH = path.join(ROOT_DIR, 'python', 'shadojus_holidays_calendar',
 const SOURCES_PATH = path.join(ROOT_DIR, 'data', 'SOURCES.json');
 
 /**
- * Curated KMK German School Holiday Windows (2025-2027) across all 16 Bundesländer
- * plus major European reference school breaks.
+ * School holidays of the 16 German Länder as published by the Kultusministerkonferenz (KMK), first and
+ * last day of each break: https://www.kmk.org/service/ferienregelung/ferienkalender.html
+ * (tables "Ferien im Schuljahr 2025/2026", "2026/2027" and "2027/2028"). A window belongs to the year
+ * in which it starts. W winter, O Easter, F spring, P Ascension/Whitsun, S summer, H autumn, X Christmas;
+ * a single date is a single school-free day.
  */
+const KMK_LAENDER = {
+  BW: 'Baden-Württemberg', BY: 'Bayern', BE: 'Berlin', BB: 'Brandenburg', HB: 'Bremen', HH: 'Hamburg',
+  HE: 'Hessen', MV: 'Mecklenburg-Vorpommern', NI: 'Niedersachsen', NW: 'Nordrhein-Westfalen',
+  RP: 'Rheinland-Pfalz', SL: 'Saarland', SN: 'Sachsen', ST: 'Sachsen-Anhalt', SH: 'Schleswig-Holstein',
+  TH: 'Thüringen'
+};
+const KMK_BREAKS = {
+  W: 'Winterferien', O: 'Osterferien', F: 'Frühjahrsferien', P: 'Pfingstferien', S: 'Sommerferien',
+  H: 'Herbstferien', X: 'Weihnachtsferien'
+};
+// What the Land itself calls its winter break.
+const KMK_LOCAL_NAMES = { BY: { W: 'Frühjahrsferien' }, HB: { W: 'Halbjahresferien' }, NI: { W: 'Halbjahresferien' }, SL: { W: 'Fastnachtsferien' } };
+const KMK_TABLE = {
+  2026: {
+    BW: 'O 03-30..04-11; P 05-26..06-05; S 07-30..09-12; H 10-26..10-31; X 12-23..01-09',
+    BY: 'W 02-16..02-20; O 03-30..04-10; P 05-26..06-05; S 08-03..09-14; H 11-02..11-06; X 12-24..01-08',
+    BE: 'W 02-02..02-07; O 03-30..04-10; P 05-15, 05-26; S 07-09..08-22; H 10-19..10-31; X 12-23..01-02',
+    BB: 'W 02-02..02-07; O 03-30..04-10; P 05-26; S 07-09..08-22; H 10-19..10-30; X 12-23..01-02',
+    HB: 'W 02-02..02-03; O 03-23..04-07; P 05-15, 05-26; S 07-02..08-12; H 10-12..10-24; X 12-23..01-09',
+    HH: 'W 01-30; F 03-02..03-13; P 05-11..05-15; S 07-09..08-19; H 10-19..10-30; X 12-21..01-01',
+    HE: 'O 03-30..04-10; S 06-29..08-07; H 10-05..10-17; X 12-23..01-12',
+    MV: 'W 02-09..02-20; O 03-30..04-08; P 05-15, 05-22..05-26; S 07-13..08-22; H 10-15..10-24; X 12-21..01-02',
+    NI: 'W 02-02..02-03; O 03-23..04-07; P 05-15, 05-26; S 07-02..08-12; H 10-12..10-24; X 12-23..01-09',
+    NW: 'O 03-30..04-11; P 05-26; S 07-20..09-01; H 10-17..10-31; X 12-23..01-06',
+    RP: 'O 03-30..04-10; S 06-29..08-07; H 10-05..10-16; X 12-23..01-08',
+    SL: 'W 02-16..02-20; O 04-07..04-17; S 06-29..08-07; H 10-05..10-16; X 12-21..12-31',
+    SN: 'W 02-09..02-21; O 04-03..04-10; P 05-15; S 07-04..08-14; H 10-12..10-24; X 12-23..01-02',
+    ST: 'W 01-31..02-06; O 03-30..04-04; P 05-26..05-29; S 07-04..08-14; H 10-19..10-30; X 12-21..01-02',
+    SH: 'O 03-26..04-10; P 05-15; S 07-04..08-15; H 10-12..10-24; X 12-21..01-06',
+    TH: 'W 02-16..02-21; O 04-07..04-17; P 05-15; S 07-04..08-14; H 10-12..10-24; X 12-23..01-02'
+  },
+  2027: {
+    BW: 'O 03-25, 03-30..04-03; P 05-18..05-29; S 07-29..09-11; H 11-02..11-06; X 12-23..01-08',
+    BY: 'W 02-08..02-12; O 03-22..04-02; P 05-18..05-28; S 08-02..09-13; H 11-02..11-05; X 12-24..01-07',
+    BE: 'W 02-01..02-06; O 03-22..04-02; P 05-07, 05-18..05-19; S 07-01..08-14; H 10-11..10-23; X 12-22..12-31',
+    BB: 'W 02-01..02-06; O 03-22..04-03; P 05-18; S 07-01..08-14; H 10-11..10-23; X 12-23..12-31',
+    HB: 'W 02-01..02-02; O 03-22..04-03; P 05-07, 05-18; S 07-08..08-18; H 10-18..10-30; X 12-23..01-08',
+    HH: 'W 01-29; F 03-01..03-12; P 05-07..05-14; S 07-01..08-11; H 10-11..10-22; X 12-20..12-31',
+    HE: 'O 03-22..04-02; S 06-28..08-06; H 10-04..10-16; X 12-23..01-11',
+    MV: 'W 02-08..02-19; O 03-24..04-02; P 05-07, 05-14..05-18; S 07-05..08-14; H 10-14..10-23; X 12-22..01-04',
+    NI: 'W 02-01..02-02; O 03-22..04-03; P 05-07, 05-18; S 07-08..08-18; H 10-16..10-30; X 12-23..01-08',
+    NW: 'O 03-22..04-03; P 05-18; S 07-19..08-31; H 10-23..11-06; X 12-24..01-08',
+    RP: 'O 03-22..04-02; S 06-28..08-06; H 10-04..10-15; X 12-23..01-07',
+    SL: 'W 02-08..02-12; O 03-30..04-09; S 06-28..08-06; H 10-04..10-15; X 12-20..12-31',
+    SN: 'W 02-08..02-19; O 03-26..04-02; P 05-07, 05-15..05-18; S 07-10..08-20; H 10-11..10-23; X 12-23..01-01',
+    ST: 'W 02-01..02-06; O 03-22..03-27; P 05-15..05-22; S 07-10..08-20; H 10-18..10-23; X 12-20..12-31',
+    SH: 'O 03-30..04-10; P 05-07; S 07-03..08-14; H 10-11..10-23; X 12-23..01-08',
+    TH: 'W 02-01..02-06; O 03-22..04-03; P 05-07; S 07-10..08-20; H 10-09..10-23; X 12-23..12-31'
+  }
+};
+
+function kmkWindows() {
+  const windows = [];
+  for (const [yearText, laender] of Object.entries(KMK_TABLE)) {
+    const year = Number(yearText);
+    for (const [land, line] of Object.entries(laender)) {
+      for (const part of line.split('; ')) {
+        const kind = part[0];
+        for (const range of part.slice(2).split(', ')) {
+          const [start, end = start] = range.split('..');
+          windows.push({
+            country: 'DE',
+            subdivision: `DE-${land}`,
+            year,
+            name: `${KMK_BREAKS[kind]} ${KMK_LAENDER[land]}`,
+            localName: KMK_LOCAL_NAMES[land]?.[kind] || KMK_BREAKS[kind],
+            startDate: `${year}-${start}`,
+            endDate: `${end < start ? year + 1 : year}-${end}`,
+            source: 'kmk-ferien'
+          });
+        }
+      }
+    }
+  }
+  return windows;
+}
+
+/** Reference school breaks outside Germany: Vienna (BMBWF) and the canton of Zurich (EDK), 2026. */
 const SCHOOL_HOLIDAY_WINDOWS = [
-  // 2026 All 16 German Bundesländer
-  { country: 'DE', subdivision: 'DE-BW', year: 2026, name: 'Osterferien Baden-Württemberg', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-11', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BW', year: 2026, name: 'Pfingstferien Baden-Württemberg', localName: 'Pfingstferien', startDate: '2026-05-26', endDate: '2026-06-05', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BW', year: 2026, name: 'Sommerferien Baden-Württemberg', localName: 'Sommerferien', startDate: '2026-07-30', endDate: '2026-09-12', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BW', year: 2026, name: 'Herbstferien Baden-Württemberg', localName: 'Herbstferien', startDate: '2026-10-26', endDate: '2026-10-30', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BW', year: 2026, name: 'Weihnachtsferien Baden-Württemberg', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-09', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Winterferien Bayern', localName: 'Frühjahrsferien', startDate: '2026-02-16', endDate: '2026-02-20', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Osterferien Bayern', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Pfingstferien Bayern', localName: 'Pfingstferien', startDate: '2026-05-26', endDate: '2026-06-05', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Sommerferien Bayern', localName: 'Sommerferien', startDate: '2026-08-03', endDate: '2026-09-14', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Herbstferien Bayern', localName: 'Herbstferien', startDate: '2026-11-02', endDate: '2026-11-06', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BY', year: 2026, name: 'Weihnachtsferien Bayern', localName: 'Weihnachtsferien', startDate: '2026-12-24', endDate: '2027-01-08', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-BE', year: 2026, name: 'Winterferien Berlin', localName: 'Winterferien', startDate: '2026-02-02', endDate: '2026-02-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BE', year: 2026, name: 'Osterferien Berlin', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BE', year: 2026, name: 'Sommerferien Berlin', localName: 'Sommerferien', startDate: '2026-07-09', endDate: '2026-08-22', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BE', year: 2026, name: 'Herbstferien Berlin', localName: 'Herbstferien', startDate: '2026-10-19', endDate: '2026-10-31', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BE', year: 2026, name: 'Weihnachtsferien Berlin', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-BB', year: 2026, name: 'Winterferien Brandenburg', localName: 'Winterferien', startDate: '2026-02-02', endDate: '2026-02-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BB', year: 2026, name: 'Osterferien Brandenburg', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BB', year: 2026, name: 'Sommerferien Brandenburg', localName: 'Sommerferien', startDate: '2026-07-09', endDate: '2026-08-22', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BB', year: 2026, name: 'Herbstferien Brandenburg', localName: 'Herbstferien', startDate: '2026-10-19', endDate: '2026-10-30', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-BB', year: 2026, name: 'Weihnachtsferien Brandenburg', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-HB', year: 2026, name: 'Winterferien Bremen', localName: 'Halbjahresferien', startDate: '2026-02-02', endDate: '2026-02-03', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HB', year: 2026, name: 'Osterferien Bremen', localName: 'Osterferien', startDate: '2026-03-23', endDate: '2026-04-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HB', year: 2026, name: 'Sommerferien Bremen', localName: 'Sommerferien', startDate: '2026-07-02', endDate: '2026-08-12', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HB', year: 2026, name: 'Herbstferien Bremen', localName: 'Herbstferien', startDate: '2026-10-12', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HB', year: 2026, name: 'Weihnachtsferien Bremen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-09', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-HH', year: 2026, name: 'Frühjahrsferien Hamburg', localName: 'Frühjahrsferien', startDate: '2026-03-02', endDate: '2026-03-13', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HH', year: 2026, name: 'Pfingstferien Hamburg', localName: 'Pfingstferien', startDate: '2026-05-11', endDate: '2026-05-15', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HH', year: 2026, name: 'Sommerferien Hamburg', localName: 'Sommerferien', startDate: '2026-07-09', endDate: '2026-08-19', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HH', year: 2026, name: 'Herbstferien Hamburg', localName: 'Herbstferien', startDate: '2026-10-19', endDate: '2026-10-30', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HH', year: 2026, name: 'Weihnachtsferien Hamburg', localName: 'Weihnachtsferien', startDate: '2026-12-21', endDate: '2027-01-01', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-HE', year: 2026, name: 'Osterferien Hessen', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HE', year: 2026, name: 'Sommerferien Hessen', localName: 'Sommerferien', startDate: '2026-06-29', endDate: '2026-08-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HE', year: 2026, name: 'Herbstferien Hessen', localName: 'Herbstferien', startDate: '2026-10-05', endDate: '2026-10-17', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-HE', year: 2026, name: 'Weihnachtsferien Hessen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-12', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-MV', year: 2026, name: 'Winterferien Mecklenburg-Vorpommern', localName: 'Winterferien', startDate: '2026-02-09', endDate: '2026-02-20', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-MV', year: 2026, name: 'Osterferien Mecklenburg-Vorpommern', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-08', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-MV', year: 2026, name: 'Sommerferien Mecklenburg-Vorpommern', localName: 'Sommerferien', startDate: '2026-07-13', endDate: '2026-08-22', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-MV', year: 2026, name: 'Herbstferien Mecklenburg-Vorpommern', localName: 'Herbstferien', startDate: '2026-10-19', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-MV', year: 2026, name: 'Weihnachtsferien Mecklenburg-Vorpommern', localName: 'Weihnachtsferien', startDate: '2026-12-21', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-NI', year: 2026, name: 'Winterferien Niedersachsen', localName: 'Halbjahresferien', startDate: '2026-02-02', endDate: '2026-02-03', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NI', year: 2026, name: 'Osterferien Niedersachsen', localName: 'Osterferien', startDate: '2026-03-23', endDate: '2026-04-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NI', year: 2026, name: 'Sommerferien Niedersachsen', localName: 'Sommerferien', startDate: '2026-07-02', endDate: '2026-08-12', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NI', year: 2026, name: 'Herbstferien Niedersachsen', localName: 'Herbstferien', startDate: '2026-10-12', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NI', year: 2026, name: 'Weihnachtsferien Niedersachsen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-09', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-NW', year: 2026, name: 'Osterferien Nordrhein-Westfalen', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-11', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NW', year: 2026, name: 'Sommerferien Nordrhein-Westfalen', localName: 'Sommerferien', startDate: '2026-07-20', endDate: '2026-09-01', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NW', year: 2026, name: 'Herbstferien Nordrhein-Westfalen', localName: 'Herbstferien', startDate: '2026-10-17', endDate: '2026-10-31', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-NW', year: 2026, name: 'Weihnachtsferien Nordrhein-Westfalen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-06', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-RP', year: 2026, name: 'Osterferien Rheinland-Pfalz', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-RP', year: 2026, name: 'Sommerferien Rheinland-Pfalz', localName: 'Sommerferien', startDate: '2026-06-29', endDate: '2026-08-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-RP', year: 2026, name: 'Herbstferien Rheinland-Pfalz', localName: 'Herbstferien', startDate: '2026-10-05', endDate: '2026-10-16', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-RP', year: 2026, name: 'Weihnachtsferien Rheinland-Pfalz', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-08', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-SL', year: 2026, name: 'Winterferien Saarland', localName: 'Fastnachtsferien', startDate: '2026-02-16', endDate: '2026-02-20', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SL', year: 2026, name: 'Osterferien Saarland', localName: 'Osterferien', startDate: '2026-04-07', endDate: '2026-04-17', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SL', year: 2026, name: 'Sommerferien Saarland', localName: 'Sommerferien', startDate: '2026-06-29', endDate: '2026-08-07', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SL', year: 2026, name: 'Herbstferien Saarland', localName: 'Herbstferien', startDate: '2026-10-05', endDate: '2026-10-16', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SL', year: 2026, name: 'Weihnachtsferien Saarland', localName: 'Weihnachtsferien', startDate: '2026-12-21', endDate: '2026-12-31', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-SN', year: 2026, name: 'Winterferien Sachsen', localName: 'Winterferien', startDate: '2026-02-09', endDate: '2026-02-21', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SN', year: 2026, name: 'Osterferien Sachsen', localName: 'Osterferien', startDate: '2026-04-03', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SN', year: 2026, name: 'Sommerferien Sachsen', localName: 'Sommerferien', startDate: '2026-07-04', endDate: '2026-08-14', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SN', year: 2026, name: 'Herbstferien Sachsen', localName: 'Herbstferien', startDate: '2026-10-12', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SN', year: 2026, name: 'Weihnachtsferien Sachsen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-ST', year: 2026, name: 'Winterferien Sachsen-Anhalt', localName: 'Winterferien', startDate: '2026-01-31', endDate: '2026-02-06', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-ST', year: 2026, name: 'Osterferien Sachsen-Anhalt', localName: 'Osterferien', startDate: '2026-03-30', endDate: '2026-04-04', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-ST', year: 2026, name: 'Sommerferien Sachsen-Anhalt', localName: 'Sommerferien', startDate: '2026-07-04', endDate: '2026-08-14', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-ST', year: 2026, name: 'Herbstferien Sachsen-Anhalt', localName: 'Herbstferien', startDate: '2026-10-19', endDate: '2026-10-30', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-ST', year: 2026, name: 'Weihnachtsferien Sachsen-Anhalt', localName: 'Weihnachtsferien', startDate: '2026-12-21', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-SH', year: 2026, name: 'Osterferien Schleswig-Holstein', localName: 'Osterferien', startDate: '2026-03-26', endDate: '2026-04-10', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SH', year: 2026, name: 'Sommerferien Schleswig-Holstein', localName: 'Sommerferien', startDate: '2026-07-04', endDate: '2026-08-15', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SH', year: 2026, name: 'Herbstferien Schleswig-Holstein', localName: 'Herbstferien', startDate: '2026-10-12', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-SH', year: 2026, name: 'Weihnachtsferien Schleswig-Holstein', localName: 'Weihnachtsferien', startDate: '2026-12-21', endDate: '2027-01-06', source: 'kmk-ferien' },
-
-  { country: 'DE', subdivision: 'DE-TH', year: 2026, name: 'Winterferien Thüringen', localName: 'Winterferien', startDate: '2026-02-16', endDate: '2026-02-21', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-TH', year: 2026, name: 'Osterferien Thüringen', localName: 'Osterferien', startDate: '2026-04-07', endDate: '2026-04-17', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-TH', year: 2026, name: 'Sommerferien Thüringen', localName: 'Sommerferien', startDate: '2026-07-04', endDate: '2026-08-14', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-TH', year: 2026, name: 'Herbstferien Thüringen', localName: 'Herbstferien', startDate: '2026-10-12', endDate: '2026-10-24', source: 'kmk-ferien' },
-  { country: 'DE', subdivision: 'DE-TH', year: 2026, name: 'Weihnachtsferien Thüringen', localName: 'Weihnachtsferien', startDate: '2026-12-23', endDate: '2027-01-02', source: 'kmk-ferien' },
-
-  // Austria & Switzerland Reference School Breaks 2026
+  ...kmkWindows(),
   { country: 'AT', subdivision: 'AT-9', year: 2026, name: 'Semesterferien Wien', localName: 'Semesterferien', startDate: '2026-02-02', endDate: '2026-02-08', source: 'bmbwf-at' },
   { country: 'AT', subdivision: 'AT-9', year: 2026, name: 'Osterferien Wien', localName: 'Osterferien', startDate: '2026-03-28', endDate: '2026-04-06', source: 'bmbwf-at' },
   { country: 'AT', subdivision: 'AT-9', year: 2026, name: 'Sommerferien Wien', localName: 'Hauptferien', startDate: '2026-07-04', endDate: '2026-09-06', source: 'bmbwf-at' },
@@ -188,17 +175,33 @@ function main() {
       console.error(`Missing ${SEED_PATH} or ${PY_SEED_PATH}. Run node tools/build-data.mjs first.`);
       process.exit(1);
     }
-    const existing = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8'));
-    if (
-      existing.countryCount < 30 ||
-      !Array.isArray(existing.schoolHolidays) ||
-      existing.schoolHolidays.length < 70
-    ) {
-      console.error('Seed verification failed: insufficient countries or school holiday windows');
+    const stale = [SEED_PATH, PY_SEED_PATH].filter((file) => fs.readFileSync(file, 'utf8') !== serialized);
+    if (stale.length > 0) {
+      console.error(`Out of date, run node tools/build-data.mjs: ${stale.join(', ')}`);
       process.exit(1);
     }
+    // The Python package ships byte-identical copies of the bundled data.
+    const pyDir = path.dirname(PY_SEED_PATH);
+    const drifted = ['holidays-world.json.gz', 'holiday-corrections.json', 'holiday-dates.json'].filter(
+      (name) => !fs.readFileSync(path.join(ROOT_DIR, 'data', name)).equals(fs.readFileSync(path.join(pyDir, name)))
+    );
+    if (drifted.length > 0) {
+      console.error(`Python package data differs from data/: ${drifted.join(', ')}`);
+      process.exit(1);
+    }
+    const knownSources = new Set(sources.sources.map((entry) => entry.id));
+    for (const w of payload.schoolHolidays) {
+      if (!knownSources.has(w.source)) {
+        console.error(`School holiday source "${w.source}" is not documented in data/SOURCES.json`);
+        process.exit(1);
+      }
+      if (!(w.startDate <= w.endDate) || Number(w.startDate.slice(0, 4)) !== w.year) {
+        console.error(`Invalid school holiday window: ${JSON.stringify(w)}`);
+        process.exit(1);
+      }
+    }
     console.log(
-      `[check:data] OK — ${existing.countryCount} countries, ${existing.schoolHolidays.length} school holiday windows verified.`
+      `[check:data] OK — ${payload.countryCount} countries, ${payload.schoolHolidays.length} school holiday windows, Python copies identical.`
     );
     return;
   }

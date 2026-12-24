@@ -618,7 +618,7 @@ test('11. Live source texts are cleaned and rows without a real date are dropped
     'FR'
   );
   assert.equal(open.length, 1);
-  assert.equal(open[0].subdivision, 'FR-ALL');
+  assert.equal(open[0].subdivision, null);
   assert.ok(!/[\p{Cc}\p{Cf}]/u.test(open[0].name + open[0].localName));
 
   const nager = await fetchNagerHolidaysLive({
@@ -715,4 +715,174 @@ test('13. Dated corrections: moving feasts, regional days and regional exception
       for (const row of add) assert.ok(row[1] && row[2] && !/estimad|estimated/i.test(row[1] + row[2]), JSON.stringify(row));
     }
   }
+});
+
+import * as publicApi from '../src/index.mjs';
+import { OPENAPI_SPEC } from '../src/server.mjs';
+import { MCP_TOOLS } from '../src/mcp.mjs';
+import { runCli } from '../src/cli.mjs';
+
+const { VERSION, resolveYear } = publicApi;
+const ROOT = path.resolve(__dirname, '..');
+const readText = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
+const mcpCall = async (name, args) => {
+  const res = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+  return res.result.isError ? res.result : JSON.parse(res.result.content[0].text);
+};
+
+test('14. One version on every surface and in both packages', async () => {
+  assert.equal(VERSION, JSON.parse(readText('package.json')).version);
+  assert.equal(OPENAPI_SPEC.info.version, VERSION);
+  assert.match(readText('python', 'pyproject.toml'), new RegExp(`^version = "${VERSION}"$`, 'm'));
+  assert.match(readText('python', 'shadojus_holidays_calendar', 'version.py'), new RegExp(`__version__ = "${VERSION}"`));
+  const init = await handleMcpRequest({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+  assert.equal(init.result.serverInfo.version, VERSION);
+  const { stdout } = await execFileAsync(process.execPath, [CLI_PATH, '--version']);
+  assert.equal(stdout.trim(), VERSION);
+  assert.deepEqual(JSON.parse(readText('package.json')).dependencies, {});
+});
+
+test('15. Year handling: current year by default, strict validation, no silent rounding', async () => {
+  const now = new Date().getUTCFullYear();
+  assert.equal(resolveYear(), now);
+  assert.equal(resolveYear('2031'), 2031);
+  assert.equal(holidaysForYear('DE')[0].date.slice(0, 4), String(now));
+  assert.equal(subdivisionMatrix('DE').year, now);
+  assert.equal((await fetchSchoolHolidays({ country: 'DE' })).year, now);
+  assert.equal((await mcpCall('holidays_for_year', { country: 'DE' })).year, now);
+  assert.equal((await mcpCall('subdivision_matrix', {})).year, now);
+  for (const bad of [2026.7, 'abc', '20x6', 1899, 2200, NaN, true, {}]) {
+    assert.throws(() => holidaysForYear('DE', { year: bad }), /Year must be an integer between 1900 and 2199/);
+  }
+  assert.equal((await mcpCall('holidays_for_year', { country: 'DE', year: 2026.5 })).isError, true);
+  assert.equal((await mcpCall('school_holidays', { year: 'next' })).isError, true);
+  // No schema advertises a fixed default year any more.
+  assert.ok(!JSON.stringify(MCP_TOOLS).includes('"default":2026'));
+  assert.ok(!JSON.stringify(OPENAPI_SPEC).includes('"default":2026'));
+
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    assert.equal((await (await fetch(`${base}/v1/matrix`)).json()).year, now);
+    assert.equal((await (await fetch(`${base}/v1/school-holidays`)).json()).year, now);
+    assert.equal((await fetch(`${base}/v1/school-holidays?year=abc`)).status, 400);
+    assert.equal((await fetch(`${base}/v1/matrix?year=2026.5`)).status, 400);
+    assert.equal((await (await fetch(`${base}/health`)).json()).version, VERSION);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('16. Business-day arguments are validated instead of looping or rounding', () => {
+  assert.throws(() => addBusinessDays('2026-01-01', 1.9, 'DE'), /integer business days/);
+  assert.throws(() => addBusinessDays('2026-01-01', undefined, 'DE'), /integer business days/);
+  assert.equal(addBusinessDays('2026-04-02', '1', 'DE'), '2026-04-07');
+  assert.throws(() => addBusinessDays('2026-01-01', 1, 'DE', { weekend: [0, 1, 2, 3, 4, 5, 6] }), /weekend must list/);
+  assert.throws(() => isBusinessDay('2026-01-02', 'DE', { weekend: [7] }), /weekend must list/);
+  assert.throws(() => businessDaysBetween('2026-01-01', '2026-01-09', 'DE', { weekend: 'sat' }), /weekend must list/);
+  assert.equal(isBusinessDay('2026-01-03', 'DE', { weekend: [0] }), true);
+});
+
+test('17. The same answer on every surface: check payload, matrix command, typed exports', async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  let rest;
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/v1/check?date=2026-06-04&country=DE&subdivision=DE-BY`;
+    rest = await (await fetch(url)).json();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  const mcp = await mcpCall('check_date', { date: '2026-06-04', country: 'DE', subdivision: 'DE-BY' });
+  const { stdout } = await execFileAsync(process.execPath, [CLI_PATH, 'check', '2026-06-04', 'DE', '-s', 'DE-BY', '--json']);
+  assert.deepEqual(mcp, rest);
+  assert.deepEqual(JSON.parse(stdout), rest);
+  assert.deepEqual([rest.dayOfWeek, rest.isWeekend, rest.isHoliday, rest.isBusinessDay], [4, false, true, false]);
+
+  const matrix = await execFileAsync(process.execPath, [CLI_PATH, 'matrix', 'DE', '2026', '--json']);
+  assert.deepEqual(JSON.parse(matrix.stdout), subdivisionMatrix('DE', 2026));
+  assert.deepEqual(await mcpCall('subdivision_matrix', { country: 'DE', year: 2026 }), subdivisionMatrix('DE', 2026));
+
+  const types = readText('src', 'index.d.ts');
+  for (const name of Object.keys(publicApi)) {
+    assert.match(types, new RegExp(`export (function|const) ${name}\\b`), `index.d.ts lacks ${name}`);
+  }
+  assert.equal(typeof runCli, 'function');
+});
+
+test('18. School holidays: KMK seed for 2026 and 2027, all regions without a hidden default', async () => {
+  const all2027 = schoolHolidays({ country: 'DE', year: 2027 });
+  assert.equal(new Set(all2027.map((w) => w.subdivision)).size, 16);
+  const by = schoolHolidays({ country: 'DE', subdivision: 'DE-BY', year: 2027 });
+  assert.deepEqual(
+    by.map((w) => [w.localName, w.startDate, w.endDate]),
+    [
+      ['Frühjahrsferien', '2027-02-08', '2027-02-12'],
+      ['Osterferien', '2027-03-22', '2027-04-02'],
+      ['Pfingstferien', '2027-05-18', '2027-05-28'],
+      ['Sommerferien', '2027-08-02', '2027-09-13'],
+      ['Herbstferien', '2027-11-02', '2027-11-05'],
+      ['Weihnachtsferien', '2027-12-24', '2028-01-07']
+    ]
+  );
+  const mv = schoolHolidays({ country: 'DE', subdivision: 'DE-MV', year: 2026 });
+  assert.ok(mv.some((w) => w.startDate === '2026-10-15' && w.endDate === '2026-10-24'));
+  for (const w of [...all2027, ...schoolHolidays({ country: 'DE', year: 2026 })]) {
+    assert.ok(w.startDate <= w.endDate && w.startDate.startsWith(String(w.year)), JSON.stringify(w));
+  }
+
+  // Without a subdivision nothing is narrowed to Bavaria, offline or live.
+  const offline = await fetchSchoolHolidays({ country: 'DE', year: 2027 });
+  assert.deepEqual([offline.subdivision, offline.windows.length], [null, all2027.length]);
+  const urls = [];
+  const live = await fetchSchoolHolidays({
+    country: 'DE',
+    year: 2027,
+    live: true,
+    fetchImpl: async (url) => {
+      urls.push(url);
+      return new Response(JSON.stringify([
+        { startDate: '2027-07-01', endDate: '2027-08-14', name: [{ language: 'EN', text: 'Summer' }], subdivisions: [{ code: 'DE-BE' }, { code: 'DE-BB' }] },
+        { startDate: '2027-12-24', endDate: '2027-12-31', name: [{ language: 'EN', text: 'Christmas' }], nationwide: true }
+      ]), { status: 200 });
+    }
+  });
+  assert.equal(urls.length, 1);
+  assert.ok(urls[0].startsWith('https://openholidaysapi.org/SchoolHolidays?countryIsoCode=DE&') && !urls[0].includes('subdivisionCode'));
+  assert.deepEqual(live.windows.map((w) => w.subdivision), ['DE-BE', 'DE-BB', null]);
+  assert.equal(live.subdivision, null);
+});
+
+test('19. Dated days 2025-2030: decreed and substitute days, moved days, faith-only days', () => {
+  const days = (country, year) => holidaysForYear(country, { year }).map((h) => h.date.slice(5));
+  assert.ok(days('RU', 2026).includes('01-09'), 'RU: decreed day off');
+  assert.ok(days('HU', 2026).includes('01-02'), 'HU: decreed bridge day');
+  assert.ok(days('GR', 2027).includes('05-04'), 'GR: Labour Day moved after Orthodox Easter');
+  assert.ok(days('GR', 2027).includes('05-02'), 'GR: Orthodox Easter Sunday stays');
+  assert.ok(days('BG', 2026).includes('12-28'), 'BG: Christmas on a weekend is observed on Monday');
+  assert.ok(days('CN', 2026).includes('10-07'), 'CN: Golden Week substitute day');
+  assert.ok(days('TH', 2026).includes('06-01'), 'TH: Visakha Bucha in lieu');
+  // Egypt moves a mid-week holiday to Thursday: the calendar date itself is a working day.
+  assert.ok(days('EG', 2026).includes('10-08') && !days('EG', 2026).includes('10-06'));
+  // Montenegro: Christmas of one faith is not a day off for everyone.
+  assert.ok(!days('ME', 2026).includes('01-07') && days('ME', 2026).includes('07-13'));
+  // Tokelau never had New Zealand's Waitangi Day or a Mother's Day off.
+  assert.ok(!days('TK', 2026).includes('02-06'));
+  // Hand-curated countries keep their statutory lists.
+  assert.equal(holidaysForYear('DE', { year: 2026 }).length, 9);
+  assert.equal(holidaysForYear('AT', { year: 2026 }).length, 13);
+  // Sorting does not depend on the machine's locale.
+  for (const code of ['US', 'CA', 'ES']) {
+    const list = holidaysForYear(code, { year: 2026, includeRegionalAll: true }).map((h) => `${h.date}|${h.name}`);
+    assert.deepEqual(list, [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  }
+});
+
+test('20. Static explorer data is generated from the engine and up to date', async () => {
+  const { buildDocsData } = await import('../tools/build-docs-data.mjs');
+  const file = new URL('../docs/data.js', import.meta.url);
+  assert.equal(fs.readFileSync(file, 'utf8'), buildDocsData(), 'run: node tools/build-docs-data.mjs');
+  const app = fs.readFileSync(new URL('../docs/app.js', import.meta.url), 'utf8');
+  assert.ok(!/sample/i.test(app), 'the explorer shows no invented sample school holidays');
 });

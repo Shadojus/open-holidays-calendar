@@ -51,6 +51,25 @@ function loadBundledJson(name) {
 const loadCorrections = () => loadBundledJson('holiday-corrections.json');
 const loadDatedCorrections = () => loadBundledJson('holiday-dates.json').countries;
 
+export const MIN_YEAR = 1900;
+export const MAX_YEAR = 2199;
+
+/**
+ * Validate a year for the holiday rules. Without a value the current UTC year is used.
+ * @param {number | string | null} [value]
+ * @returns {number}
+ */
+export function resolveYear(value) {
+  if (value === undefined || value === null || value === '') {
+    return Math.min(MAX_YEAR, Math.max(MIN_YEAR, new Date().getUTCFullYear()));
+  }
+  const year = typeof value === 'string' && /^\s*\d{1,4}\s*$/.test(value) ? Number(value) : value;
+  if (!Number.isInteger(year) || year < MIN_YEAR || year > MAX_YEAR) {
+    throw new RangeError(`Year must be an integer between ${MIN_YEAR} and ${MAX_YEAR}, got ${value}`);
+  }
+  return year;
+}
+
 /**
  * Format year, month (1-12), day (1-31) as YYYY-MM-DD.
  * @param {number} year
@@ -1251,6 +1270,16 @@ function applyRuleCorrections(country, Y, list) {
   return out === list ? list : dedupAndSortHolidays(out);
 }
 
+function compareText(a, b) {
+  const left = [...a];
+  const right = [...b];
+  for (let i = 0; i < left.length && i < right.length; i++) {
+    const diff = left[i].codePointAt(0) - right[i].codePointAt(0);
+    if (diff !== 0) return diff;
+  }
+  return left.length - right.length;
+}
+
 function dedupAndSortHolidays(items) {
   const seen = new Set();
   const result = [];
@@ -1261,7 +1290,8 @@ function dedupAndSortHolidays(items) {
     seen.add(key);
     result.push(h);
   }
-  return result.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  // Code point order, not locale order: the same list on every machine and in the Python port.
+  return result.sort((a, b) => compareText(a.date, b.date) || compareText(a.name, b.name));
 }
 
 /**
@@ -1271,8 +1301,8 @@ function dedupAndSortHolidays(items) {
  * @returns {Array<object>}
  */
 export function generateCountryHolidays(country, year) {
-  const list = applyHolidayCorrections(country, Math.trunc(Number(year)), generateBaseHolidays(country, year));
-  const Y = Math.trunc(Number(year));
+  const Y = resolveYear(year);
+  const list = applyHolidayCorrections(country, Y, generateBaseHolidays(country, Y));
   const own = list.filter((h) => Number(h.date.slice(0, 4)) === Y);
   // New Year's Day on a Saturday is observed on 31 December, which belongs to this year's list.
   if (Y < 2199 && dayOfWeek(formatIsoDate(Y + 1, 1, 1)) === 6) {
@@ -1280,14 +1310,11 @@ export function generateCountryHolidays(country, year) {
     own.push(...next.filter((h) => Number(h.date.slice(0, 4)) === Y));
     return applyDatedCorrections(country, Y, dedupAndSortHolidays(own));
   }
-  return own;
+  return dedupAndSortHolidays(own);
 }
 
 function generateBaseHolidays(country, year) {
-  const Y = Math.trunc(Number(year));
-  if (!Number.isInteger(Y) || Y < 1900 || Y > 2199) {
-    throw new RangeError(`Year must be an integer between 1900 and 2199, got ${year}`);
-  }
+  const Y = resolveYear(year);
   const easter = gregorianEaster(Y);
   const orthoEaster = orthodoxEaster(Y);
   const list = [];

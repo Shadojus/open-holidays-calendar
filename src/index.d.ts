@@ -6,7 +6,10 @@ export interface HolidayRecord {
   subdivision: string | null;
   subdivisions: string[] | null;
   nationwide: boolean;
+  /** Regions in which a nationwide day does not apply. */
+  exceptSubdivisions?: string[];
   type: 'public' | 'observance' | 'school';
+  /** How the date was derived, e.g. `fixed`, `easter+39`, `hijri:10-1`, `dated`, `dated (estimated)`. */
   rule: string;
 }
 
@@ -31,6 +34,7 @@ export interface HolidayQueryOptions {
 
 export interface BusinessDayOptions {
   subdivision?: string | null;
+  /** Weekday numbers 0 (Sunday) to 6 (Saturday); defaults to the weekend of the country. */
   weekend?: number[];
   includeToday?: boolean;
   inclusive?: boolean;
@@ -59,19 +63,47 @@ export interface BusinessDaysBetweenResult {
 
 export interface SchoolHolidayWindow {
   country: string;
-  subdivision: string;
+  /** Region code, or null for a live window that applies to the whole country. */
+  subdivision: string | null;
   year: number;
   name: string;
   localName: string;
   startDate: string;
   endDate: string;
+  nationwide?: boolean;
   source: string;
 }
 
+export interface SeedData {
+  schemaVersion: string;
+  generatedAt: string;
+  countryCount: number;
+  schoolHolidays: SchoolHolidayWindow[];
+  [key: string]: unknown;
+}
+
+export const VERSION: string;
+export const MIN_YEAR: number;
+export const MAX_YEAR: number;
 export const ALLOWED_LIVE_HOSTS: readonly string[];
 export const COUNTRY_CATALOG: Record<string, Omit<CountryMetadata, 'subdivisionCount'>>;
 
+/** Validated year (1900-2199); without a value the current UTC year. */
+export function resolveYear(value?: number | string | null): number;
 export function loadWorldCatalog(): Record<string, unknown>;
+export function loadSeedData(): SeedData;
+export function generateCountryHolidays(country: string, year: number): Array<Omit<HolidayRecord, 'subdivision'>>;
+export function normalizeFerienApiPayload(payload: unknown[], country?: string, subdivision?: string | null, year?: number): SchoolHolidayWindow[];
+export function normalizeOpenHolidaysPayload(payload: unknown[], country?: string, subdivision?: string | null, year?: number): SchoolHolidayWindow[];
+export function fetchOpenHolidaysLive(options?: {
+  type?: 'SchoolHolidays' | 'PublicHolidays';
+  country?: string;
+  subdivision?: string | null;
+  year?: number;
+  languageIsoCode?: string;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): Promise<SchoolHolidayWindow[]>;
 export function formatIsoDate(year: number, month: number, day: number): string;
 export function parseIsoDate(input: string | Date): { year: number; month: number; day: number; iso: string };
 export function addCalendarDays(isoDate: string, offsetDays: number): string;
@@ -106,7 +138,7 @@ export function fetchNagerHolidaysLive(options?: {
   mode: 'live' | 'seed';
   holidays: HolidayRecord[];
 }>;
-export function isHoliday(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): HolidayRecord | null;
+export function isHoliday(dateInput: string | Date, countryInput: string, options?: { subdivision?: string | null }): HolidayRecord | null;
 export function isBusinessDay(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): boolean;
 export function nextBusinessDay(dateInput: string | Date, countryInput: string, options?: BusinessDayOptions): string;
 export function addBusinessDays(dateInput: string | Date, days: number, countryInput: string, options?: BusinessDayOptions): string;
