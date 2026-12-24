@@ -9,6 +9,8 @@ across 243 countries & territories (402 subdivisions).
 from .engine import (
     ALLOWED_LIVE_HOSTS,
     COUNTRY_CATALOG,
+    MAX_YEAR,
+    MIN_YEAR,
     add_business_days,
     assert_allowed_url,
     business_days_between,
@@ -33,17 +35,21 @@ from .engine import (
     nth_weekday,
     orthodox_easter,
     parse_date,
+    resolve_year,
     school_holidays,
     subdivision_matrix,
     to_iso_date,
     weekday_before,
     weekday_on_or_after,
 )
+from .version import __version__
 
-__version__ = "2.0.0"
 __all__ = [
     "ALLOWED_LIVE_HOSTS",
     "COUNTRY_CATALOG",
+    "MAX_YEAR",
+    "MIN_YEAR",
+    "__version__",
     "add_business_days",
     "assert_allowed_url",
     "business_days_between",
@@ -68,6 +74,7 @@ __all__ = [
     "nth_weekday",
     "orthodox_easter",
     "parse_date",
+    "resolve_year",
     "school_holidays",
     "subdivision_matrix",
     "to_iso_date",

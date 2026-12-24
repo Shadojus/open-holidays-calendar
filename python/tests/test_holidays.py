@@ -362,7 +362,7 @@ class TestHolidaysCalendar(unittest.TestCase):
             "FR",
         )
         self.assertEqual(len(opened), 1)
-        self.assertEqual(opened[0]["subdivision"], "FR-ALL")
+        self.assertIsNone(opened[0]["subdivision"])
         self.assertTrue(opened[0]["name"].isprintable())
 
         body = json.dumps([{"date": "2045-01-01", "name": dirty, "localName": "Año Nuevo"}, {"date": "x"}]).encode("utf-8")
@@ -403,6 +403,92 @@ class TestHolidaysCalendar(unittest.TestCase):
         self.assertIn("2027-03-02", [h["date"] for h in texas])
         california = fetch_nager_holidays_live("US", year=2027, subdivision="US-CA", fetch_fn=lambda url: body)
         self.assertNotIn("2027-10-11", [h["date"] for h in california])
+
+    def test_25_one_version_everywhere(self) -> None:
+        import shadojus_holidays_calendar as package
+        from shadojus_holidays_calendar import cli
+
+        root = PYTHON_DIR.parent
+        version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
+        self.assertEqual(package.__version__, version)
+        self.assertEqual(cli.__version__, version)
+        self.assertIn(f'version = "{version}"', (PYTHON_DIR / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn(f"VERSION = '{version}'", (root / "src" / "version.mjs").read_text(encoding="utf-8"))
+
+    def test_26_year_defaults_to_current_year_and_is_validated(self) -> None:
+        now = datetime.datetime.now(datetime.timezone.utc).year
+        self.assertEqual(engine.resolve_year(), now)
+        self.assertEqual(engine.resolve_year("2031"), 2031)
+        self.assertEqual(holidays_for_year("DE")[0]["date"][:4], str(now))
+        self.assertEqual(subdivision_matrix("DE")["year"], now)
+        for bad in (2026.7, "abc", "20x6", 1899, 2200, True, [2026]):
+            with self.assertRaises(ValueError):
+                holidays_for_year("DE", year=bad)
+
+    def test_27_business_day_arguments_are_validated(self) -> None:
+        with self.assertRaises(TypeError):
+            add_business_days("2026-01-01", 1.9, "DE")
+        with self.assertRaises(ValueError):
+            add_business_days("2026-01-01", 1, "DE", weekend=(0, 1, 2, 3, 4, 5, 6))
+        with self.assertRaises(ValueError):
+            is_business_day("2026-01-02", "DE", weekend=(7,))
+        self.assertTrue(is_business_day("2026-01-03", "DE", weekend=(6,)))
+
+    def test_28_school_holidays_kmk_2027_and_no_hidden_default(self) -> None:
+        all_2027 = school_holidays("DE", year=2027)
+        self.assertEqual(len({w["subdivision"] for w in all_2027}), 16)
+        by = school_holidays("DE", "DE-BY", 2027)
+        self.assertEqual(
+            [(w["localName"], w["startDate"], w["endDate"]) for w in by][:2],
+            [("Frühjahrsferien", "2027-02-08", "2027-02-12"), ("Osterferien", "2027-03-22", "2027-04-02")],
+        )
+        mv = school_holidays("DE", "DE-MV", 2026)
+        self.assertTrue(any(w["startDate"] == "2026-10-15" and w["endDate"] == "2026-10-24" for w in mv))
+
+        urls: list[str] = []
+
+        def fake(url: str) -> bytes:
+            urls.append(url)
+            return json.dumps([
+                {"startDate": "2027-07-01", "endDate": "2027-08-14", "name": [{"language": "EN", "text": "Summer"}],
+                 "subdivisions": [{"code": "DE-BE"}, {"code": "DE-BB"}]},
+                {"startDate": "2027-12-24", "endDate": "2027-12-31", "name": [{"language": "EN", "text": "Christmas"}],
+                 "nationwide": True},
+            ]).encode("utf-8")
+
+        live = school_holidays("DE", year=2027, live=True, fetch_fn=fake)
+        self.assertEqual(len(urls), 1)
+        self.assertTrue(urls[0].startswith("https://openholidaysapi.org/SchoolHolidays?countryIsoCode=DE&"))
+        self.assertNotIn("subdivisionCode", urls[0])
+        self.assertEqual([w["subdivision"] for w in live], ["DE-BE", "DE-BB", None])
+
+    def test_29_same_data_and_same_json_contract_as_node(self) -> None:
+        def days(country: str, year: int) -> list[str]:
+            return [h["date"][5:] for h in holidays_for_year(country, year=year)]
+
+        self.assertIn("01-09", days("RU", 2026))
+        self.assertIn("05-04", days("GR", 2027))
+        self.assertIn("05-02", days("GR", 2027))
+        self.assertIn("10-08", days("EG", 2026))
+        self.assertNotIn("10-06", days("EG", 2026))
+        self.assertNotIn("01-07", days("ME", 2026))
+        self.assertEqual(len(holidays_for_year("DE", year=2026)), 9)
+
+        root = PYTHON_DIR.parent
+        package_dir = PYTHON_DIR / "shadojus_holidays_calendar"
+        for name in ("seed.json", "holidays-world.json.gz", "holiday-corrections.json", "holiday-dates.json"):
+            self.assertEqual((package_dir / name).read_bytes(), (root / "data" / name).read_bytes(), name)
+
+        env = dict(os.environ, PYTHONPATH=str(PYTHON_DIR))
+        run = lambda *args: json.loads(subprocess.run(  # noqa: E731
+            [sys.executable, "-m", "shadojus_holidays_calendar.cli", *args, "--json"],
+            capture_output=True, text=True, check=True, env=env, encoding="utf-8").stdout)
+        check = run("check", "2026-06-04", "DE", "-s", "DE-BY")
+        self.assertEqual(
+            (check["dayOfWeek"], check["isWeekend"], check["isHoliday"], check["isBusinessDay"]), (4, False, True, False)
+        )
+        weekends = {c["code"]: sorted(c["weekend"]) for c in run("countries")["countries"]}
+        self.assertEqual((weekends["DE"], weekends["SA"]), ([0, 6], [5, 6]))  # 0 = Sunday, as on the Node surfaces
 
 
 if __name__ == "__main__":

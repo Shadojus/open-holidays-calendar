@@ -6,7 +6,7 @@
  * - Deterministic SHA-256 ETag & HTTP 304 Not Modified
  * - IPv6 /64 prefix-normalized token-bucket RateLimiter (HTTP 429)
  * - Endpoints: /health, /openapi.json, /v1/countries, /v1/holidays/:country/:year,
- *   /v1/check, /v1/business-days/between, /v1/business-days/add, /v1/school-holidays
+ *   /v1/check, /v1/business-days/between, /v1/business-days/add, /v1/school-holidays, /v1/matrix
  */
 
 import http from 'node:http';
@@ -27,6 +27,8 @@ import {
   dayOfWeek,
   parseIsoDate,
   normalizeLocation,
+  resolveYear,
+  VERSION,
   COUNTRY_CATALOG
 } from './index.mjs';
 
@@ -125,7 +127,7 @@ export const OPENAPI_SPEC = {
   openapi: '3.1.0',
   info: {
     title: '@shadojus/open-holidays-calendar API',
-    version: '1.0.0',
+    version: VERSION,
     description:
       'Deterministic Worldwide Public Holidays (Subdivision-Level), School Breaks & Business-Day Calculator API.',
     license: {
@@ -161,7 +163,7 @@ export const OPENAPI_SPEC = {
         summary: 'Get statutory public holidays for a country and year',
         parameters: [
           { name: 'country', in: 'path', required: true, schema: { type: 'string' } },
-          { name: 'year', in: 'path', required: true, schema: { type: 'integer' } },
+          { name: 'year', in: 'path', required: true, schema: { type: 'integer', minimum: 1900, maximum: 2199 } },
           { name: 'subdivision', in: 'query', required: false, schema: { type: 'string' } },
           { name: 'includeRegionalAll', in: 'query', required: false, schema: { type: 'boolean' } }
         ],
@@ -226,8 +228,8 @@ export const OPENAPI_SPEC = {
         summary: 'Retrieve school holiday windows (offline seed with optional live ferien-api.de / openholidaysapi.org refresh)',
         parameters: [
           { name: 'country', in: 'query', required: false, schema: { type: 'string', default: 'DE' } },
-          { name: 'subdivision', in: 'query', required: false, schema: { type: 'string' } },
-          { name: 'year', in: 'query', required: false, schema: { type: 'integer', default: 2026 } },
+          { name: 'subdivision', in: 'query', required: false, schema: { type: 'string', description: 'Without it the windows of all regions are returned' } },
+          { name: 'year', in: 'query', required: false, schema: { type: 'integer', minimum: 1900, maximum: 2199, description: 'Calendar year, defaults to the current year' } },
           { name: 'live', in: 'query', required: false, schema: { type: 'boolean', default: false } }
         ],
         responses: {
@@ -242,7 +244,7 @@ export const OPENAPI_SPEC = {
         summary: 'Compare statutory holiday applicability across all subdivisions of a country',
         parameters: [
           { name: 'country', in: 'query', required: false, schema: { type: 'string', default: 'DE' } },
-          { name: 'year', in: 'query', required: false, schema: { type: 'integer', default: 2026 } }
+          { name: 'year', in: 'query', required: false, schema: { type: 'integer', minimum: 1900, maximum: 2199, description: 'Calendar year, defaults to the current year' } }
         ],
         responses: {
           '200': { description: 'Subdivision holiday comparison matrix' },
@@ -365,7 +367,7 @@ export function createServer(options = {}) {
           {
             status: 'ok',
             service: '@shadojus/open-holidays-calendar',
-            version: '1.0.0',
+            version: VERSION,
             countriesSupported: Object.keys(COUNTRY_CATALOG).length
           },
           rateInfo
@@ -538,8 +540,7 @@ export function createServer(options = {}) {
       if (pathname === '/v1/school-holidays') {
         const countryParam = url.searchParams.get('country') || 'DE';
         const subParam = url.searchParams.get('subdivision');
-        const yearParam = url.searchParams.get('year');
-        const year = yearParam ? Number(yearParam) : 2026;
+        const year = resolveYear(url.searchParams.get('year'));
         const liveParam = url.searchParams.get('live');
         const live =
           (liveParam === 'true' || liveParam === '1') && liveLimiter.consume('live').allowed;
@@ -565,8 +566,7 @@ export function createServer(options = {}) {
 
       if (pathname === '/v1/matrix') {
         const countryParam = url.searchParams.get('country') || 'DE';
-        const yearParam = url.searchParams.get('year');
-        const year = yearParam ? Number(yearParam) : 2026;
+        const year = resolveYear(url.searchParams.get('year'));
         sendJson(req, res, 200, subdivisionMatrix(countryParam, year), rateInfo);
         return;
       }

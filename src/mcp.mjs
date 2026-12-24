@@ -20,7 +20,11 @@ import {
   gregorianEaster,
   orthodoxEaster,
   normalizeLocation,
-  parseIsoDate
+  parseIsoDate,
+  dayOfWeek,
+  resolveYear,
+  VERSION,
+  COUNTRY_CATALOG
 } from './index.mjs';
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
@@ -44,7 +48,7 @@ export const MCP_TOOLS = [
       type: 'object',
       properties: {
         country: { type: 'string', description: 'ISO 3166-1 alpha-2 country code (e.g. DE, AT, CH, US, GB, JP)' },
-        year: { type: 'integer', description: 'Calendar year (1900-2199)', default: 2026 },
+        year: { type: 'integer', minimum: 1900, maximum: 2199, description: 'Calendar year (1900-2199), defaults to the current year' },
         subdivision: { type: 'string', description: 'Optional ISO 3166-2 subdivision code (e.g. DE-BY, AT-9, CH-ZH, GB-SCT)' }
       },
       required: ['country'],
@@ -102,13 +106,13 @@ export const MCP_TOOLS = [
   {
     name: 'school_holidays',
     description:
-      'Get school holiday periods for a country/subdivision/year from offline seed or optional live ferien-api.de.',
+      'Get school holiday periods for a country/subdivision/year from the offline seed, or live from ferien-api.de / openholidaysapi.org when live is true. Without a subdivision the windows of all regions are returned; an empty list means no dates are known.',
     inputSchema: {
       type: 'object',
       properties: {
         country: { type: 'string', default: 'DE' },
         subdivision: { type: 'string', description: 'Subdivision code e.g. DE-BY, DE-NW, DE-BE' },
-        year: { type: 'integer', default: 2026 },
+        year: { type: 'integer', minimum: 1900, maximum: 2199, description: 'Calendar year (1900-2199), defaults to the current year' },
         live: { type: 'boolean', default: false }
       },
       additionalProperties: false
@@ -135,7 +139,7 @@ export const MCP_TOOLS = [
       type: 'object',
       properties: {
         country: { type: 'string', default: 'DE' },
-        year: { type: 'integer', default: 2026 }
+        year: { type: 'integer', minimum: 1900, maximum: 2199, description: 'Calendar year (1900-2199), defaults to the current year' }
       },
       additionalProperties: false
     }
@@ -175,7 +179,7 @@ export async function handleMcpRequest(msg) {
           },
           serverInfo: {
             name: '@shadojus/open-holidays-calendar',
-            version: '1.0.0'
+            version: VERSION
           }
         }
       };
@@ -205,7 +209,7 @@ export async function handleMcpRequest(msg) {
           payload = { countries: listCountries() };
           break;
         case 'holidays_for_year': {
-          const year = args.year !== undefined ? Number(args.year) : 2026;
+          const year = resolveYear(args.year);
           const { country, subdivision } = normalizeLocation(args.country, args.subdivision || null);
           const holidays = holidaysForYear(country, { year, subdivision });
           payload = { country, subdivision, year, count: holidays.length, holidays };
@@ -217,10 +221,13 @@ export async function handleMcpRequest(msg) {
           const holiday = isHoliday(iso, country, { subdivision });
           const biz = isBusinessDay(iso, country, { subdivision });
           const nextBiz = nextBusinessDay(iso, country, { subdivision });
+          const dow = dayOfWeek(iso);
           payload = {
             date: iso,
             country,
             subdivision,
+            dayOfWeek: dow,
+            isWeekend: COUNTRY_CATALOG[country].weekend.includes(dow),
             isHoliday: holiday !== null,
             isBusinessDay: biz,
             holiday,
@@ -237,7 +244,7 @@ export async function handleMcpRequest(msg) {
         case 'add_business_days': {
           const { iso } = parseIsoDate(args.date);
           const { country, subdivision } = normalizeLocation(args.country, args.subdivision || null);
-          const resultDate = addBusinessDays(iso, Number(args.days), country, { subdivision });
+          const resultDate = addBusinessDays(iso, args.days, country, { subdivision });
           payload = {
             startDate: iso,
             daysAdded: Number(args.days),
@@ -251,7 +258,7 @@ export async function handleMcpRequest(msg) {
           payload = await fetchSchoolHolidays({
             country: args.country || 'DE',
             subdivision: args.subdivision || null,
-            year: args.year !== undefined ? Number(args.year) : 2026,
+            year: resolveYear(args.year),
             live: Boolean(args.live)
           });
           break;
@@ -265,10 +272,7 @@ export async function handleMcpRequest(msg) {
           break;
         }
         case 'subdivision_matrix':
-          payload = subdivisionMatrix(
-            args.country || 'DE',
-            args.year !== undefined ? Number(args.year) : 2026
-          );
+          payload = subdivisionMatrix(args.country || 'DE', resolveYear(args.year));
           break;
         default:
           return {

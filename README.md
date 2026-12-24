@@ -19,16 +19,17 @@
    - **Germany (`DE`) — All 16 Bundesländer (`DE-BW`..`DE-TH`)**: *Heilige Drei Könige*, *Internationaler Frauentag* (`DE-BE`, `DE-MV`), *Karfreitag*, *Ostersonntag* (`DE-BB`), *Ostermontag*, *Tag der Arbeit*, *Christi Himmelfahrt*, *Pfingstsonntag* (`DE-BB`), *Pfingstmontag*, *Fronleichnam*, *Mariä Himmelfahrt*, *Weltkindertag* (`DE-TH`), *Tag der Deutschen Einheit*, *Reformationstag* (including 2017 nationwide anniversary), *Allerheiligen*, *Buß- und Bettag* (`DE-SN`), *1. & 2. Weihnachtstag*.
    - **Austria (`AT`) — All 9 Bundesländer (`AT-1`..`AT-9`)** with the statutory days off (state patron days such as *Leopolditag* are school-free only and therefore not listed).
    - **Switzerland (`CH`) — All 26 Cantons (`CH-ZH`, `CH-BE`, `CH-GE`, `CH-TI`, `CH-VD`, etc.)** including *Berchtoldstag*, *Auffahrt*, *Bundesfeiertag*, *Jeûne genevois*, *Lundi du Jeûne fédéral*, *Fronleichnam*, *Allerheiligen*, *Restauration de la République*.
-   - **36 Live School-Holiday Countries**: Official school vacation schedules via `openholidaysapi.org` (and `ferien-api.de` for Germany) plus bundled offline KMK seed. Where no dates are known, the result is an empty list.
+   - **School holidays**: Bundled offline for all 16 German Bundesländer for 2026 and 2027 (official KMK tables), plus Vienna and Zurich for 2026. With `live: true` the package asks `openholidaysapi.org` (36 countries) or, for a German state, `ferien-api.de`. Where no dates are known, the result is an empty list; nothing is estimated.
 
 3. **Working-Day & SLA Calculator (`src/index.mjs`)**
-   - `holidaysForYear(country, { year, subdivision })`
+   - `holidaysForYear(country, { year, subdivision })` — `year` defaults to the current year everywhere; valid years are 1900–2199, anything else is rejected with an error.
    - `isHoliday(date, country, { subdivision })`
    - `isBusinessDay(date, country, { subdivision, weekend })`
    - `nextBusinessDay(date, country, { subdivision, includeToday })`
    - `addBusinessDays(date, days, country, { subdivision })`
    - `businessDaysBetween(startDate, endDate, country, { subdivision, inclusive })`
-   - `schoolHolidays({ country, subdivision, year })` & `fetchSchoolHolidays({ country, subdivision, year, live })` with bundled KMK school break windows (`data/seed.json`) and allowlisted live HTTPS refresh from `https://ferien-api.de/api/v1/holidays/{state}/{year}`.
+   - `subdivisionMatrix(country, year)` — which holiday applies in which subdivision.
+   - `schoolHolidays({ country, subdivision, year })` & `fetchSchoolHolidays({ country, subdivision, year, live })` with the bundled windows (`data/seed.json`) and optional live HTTPS lookups restricted to an allowlist of three hosts. Without `subdivision` all regions of the country are returned; each window names its region in `subdivision` (`null` means nationwide).
 
 ---
 
@@ -80,8 +81,11 @@ node src/cli.mjs between 2026-04-01 2026-04-10 DE --subdivision DE-BY
 # Add 10 working days for an SLA deadline
 node src/cli.mjs add 2026-12-18 10 DE --subdivision DE-BY
 
-# Retrieve school holiday windows
-node src/cli.mjs school --country DE --subdivision DE-BY --year 2026
+# Retrieve school holiday windows (omit --subdivision for all regions)
+node src/cli.mjs school --country DE --subdivision DE-BY --year 2027
+
+# Which holiday applies in which subdivision
+node src/cli.mjs matrix DE 2026
 ```
 
 ### HTTP REST API Server (OpenAPI 3.1.0)
@@ -100,6 +104,9 @@ The server binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` (or `--host` on t
 - `GET /v1/business-days/between?startDate=2026-04-01&endDate=2026-04-10&country=DE&subdivision=DE-BY`
 - `GET /v1/business-days/add?date=2026-04-02&days=5&country=DE&subdivision=DE-BY`
 - `GET /v1/school-holidays?country=DE&subdivision=DE-BY&year=2026`
+- `GET /v1/matrix?country=DE&year=2026` — Holiday-by-subdivision matrix
+
+An invalid year, date or subdivision is answered with `400` and a message; `year` may be omitted and then means the current year.
 
 ### Model Context Protocol (MCP `2024-11-05`)
 
@@ -125,9 +132,12 @@ Install from this repository. The package is not published on npm or PyPI, so do
 
 ```bash
 node tools/build-data.mjs --check
+node tools/build-docs-data.mjs --check
 node --test test/contract.test.mjs
 python -m unittest discover -s python/tests -p "test_*.py"
 ```
+
+The static page in `docs/` reads `docs/data.js`, which `tools/build-docs-data.mjs` generates from the engine, so it cannot drift from the package. Changes are listed in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Data Sources & Accuracy
 
@@ -135,7 +145,11 @@ All sources and their licenses are listed in [`data/SOURCES.json`](data/SOURCES.
 
 - `data/holidays-world.json.gz`: worldwide base catalog, derived from Nager.Date (MIT), extended by rules.
 - `data/holiday-corrections.json`: hand-checked rule corrections with a reason per removal.
-- `data/holiday-dates.json`: dated national and regional days for 2025-2030, from [python-holidays](https://github.com/vacanza/holidays) (MIT, © Vacanza Team and individual contributors). Rebuild with `tools/build-holiday-dates.py`.
+- `data/holiday-dates.json`: dated national and regional days for 2025-2030, from [python-holidays](https://github.com/vacanza/holidays) (MIT, © Vacanza Team and individual contributors). Rebuild with `tools/build-cross-check.mjs` (second opinion from [date-holidays](https://github.com/commenthol/date-holidays), build time only) and `tools/build-holiday-dates.py`.
+- `data/seed.json`: school holidays. Germany 2026–2027 from the official [KMK tables](https://www.kmk.org/service/ferien.html), Vienna and Zurich 2026 from the school authorities. Single movable days set by individual schools are not included.
+- Live lookups (never bundled): [Nager.Date](https://date.nager.at) (MIT), [ferien-api.de](https://ferien-api.de) (MIT), [OpenHolidays API](https://www.openholidaysapi.org) (**ODbL-1.0**: results fetched from there keep that licence and need attribution).
+
+**Which days count (2025–2030):** every nationwide day the reference lists as a public holiday is included. A day from the base catalog that the reference does not list as public stays only if it is a general day off (bank, government, customary) and a second source confirms it; days of single faith communities and days the reference moves to another date are dropped. Germany, Austria and Ukraine follow their own statutory rules.
 
 Days that depend on the sighting of the moon are marked `estimated` or `hijri` in `rule` and can move by a day. Outside 2025-2030 only the rules apply, so moving feasts and regional days are less complete there. A nationwide day that some regions do not observe lists them in `exceptSubdivisions`. Always confirm legally relevant dates with the responsible authority.
 

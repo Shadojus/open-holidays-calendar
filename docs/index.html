@@ -7,12 +7,13 @@
 <title>open-holidays-calendar · Explorer</title>
 <meta name="description" content="Deterministic worldwide public holidays, subdivision matrix, school breaks and business-day SLA calculator. Runs fully client-side.">
 <link rel="stylesheet" href="styles.css">
+<script src="data.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <header>
   <h1><span>◆</span> open-holidays-calendar</h1>
-  <p>Deterministic worldwide public holidays · subdivision matrix · school breaks · business-day SLA. Computed in your browser, no network.</p>
+  <p>Deterministic worldwide public holidays · subdivision matrix · school breaks · business-day SLA. Data generated from the package engine, shown in your browser without network.</p>
   <div class="bar">
     <label>Country<select id="cc"></select></label>
     <label>Subdivision<select id="sub"></select></label>
@@ -27,7 +28,7 @@
     <div class="legend">
       <span><i style="background:#F59E0B"></i>Public holiday</span>
       <span><i style="border:1px dashed #F59E0B"></i>Subdivision holiday</span>
-      <span><i style="background:#A855F7"></i>School break (sample, DE)</span>
+      <span><i style="background:#A855F7"></i>School break (official dates, where bundled)</span>
       <span><i style="background:#111827"></i>Weekend</span>
       <span><i style="background:#10B981"></i>Business day</span>
     </div>
@@ -48,7 +49,7 @@
       <label id="nbw">Business days (N)<input type="number" id="nb" min="0" max="5000" value="10"></label>
     </div>
     <div id="calcout"></div>
-    <p class="dim">Uses the country/subdivision selected above. Weekends = Sat/Sun.</p>
+    <p class="dim">Uses the country/subdivision selected above. <span id="wknote"></span> <span id="rangenote"></span></p>
   </section>
 
   <section id="start">
@@ -58,6 +59,6 @@
     <button id="copy">Copy</button>
   </section>
 </main>
-<footer>MIT · @shadojus/open-holidays-calendar · <a href="https://open-holidays-calendar.shadojus.com" target="_blank" rel="noopener noreferrer">open-holidays-calendar.shadojus.com</a> · <a href="https://shadojus.com/open" target="_blank" rel="noopener noreferrer">shadojus.com/open</a> · School-break windows are illustrative samples; regional rules are simplified, verify before legal or payroll use.</footer>
+<footer>MIT · @shadojus/open-holidays-calendar · <a href="https://open-holidays-calendar.shadojus.com" target="_blank" rel="noopener noreferrer">open-holidays-calendar.shadojus.com</a> · <a href="https://shadojus.com/open" target="_blank" rel="noopener noreferrer">shadojus.com/open</a> · This page shows a selection of countries for 2024–2030; the package covers 243 countries and 1900–2199. School breaks: Germany 2026–2027 (KMK), Vienna and Zurich 2026. Verify before legal or payroll use.</footer>
 </body>
 </html>

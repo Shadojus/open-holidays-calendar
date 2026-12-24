@@ -8,6 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   COUNTRY_CATALOG,
+  MIN_YEAR,
+  MAX_YEAR,
+  resolveYear,
   loadWorldCatalog,
   formatIsoDate,
   parseIsoDate,
@@ -29,9 +32,14 @@ import {
   applyHolidayCorrections,
   appliesInSubdivision
 } from './rules.mjs';
+import { VERSION } from './version.mjs';
 
 export {
+  VERSION,
   COUNTRY_CATALOG,
+  MIN_YEAR,
+  MAX_YEAR,
+  resolveYear,
   loadWorldCatalog,
   formatIsoDate,
   parseIsoDate,
@@ -175,7 +183,7 @@ async function fetchLiveJson(startUrl, fetchFn, timeoutMs) {
     let url = assertAllowedUrl(startUrl);
     for (let hop = 0; hop <= MAX_LIVE_REDIRECTS; hop++) {
       const res = await fetchFn(url.toString(), {
-        headers: { Accept: 'application/json', 'User-Agent': 'open-holidays-calendar/2.0.0' },
+        headers: { Accept: 'application/json', 'User-Agent': `open-holidays-calendar/${VERSION}` },
         redirect: 'manual',
         signal: controller.signal
       });
@@ -221,12 +229,13 @@ function selectForRegion(list, subdivision, includeRegionalAll) {
 /**
  * Compute statutory public holidays for a country (and optional subdivision) in a given year.
  * @param {string} countryInput Country code (e.g. 'DE', 'US', 'GB-ENG', 'SA', 'IL')
- * @param {object | number} [options] `{ year?: number, subdivision?: string, includeRegionalAll?: boolean }` or numeric year
+ * @param {object | number} [options] `{ year?: number, subdivision?: string, includeRegionalAll?: boolean }` or numeric year.
+ *   Without a year the current UTC year is used.
  * @returns {Array<object>}
  */
 export function holidaysForYear(countryInput, options = {}) {
   const opts = typeof options === 'number' ? { year: options } : options || {};
-  const year = opts.year !== undefined ? Math.trunc(Number(opts.year)) : 2026;
+  const year = resolveYear(opts.year);
   const { country, subdivision } = normalizeLocation(countryInput, opts.subdivision || null);
   const includeRegionalAll = Boolean(opts.includeRegionalAll);
 
@@ -265,7 +274,7 @@ export async function fetchNagerHolidaysLive(options = {}) {
     options.country || 'DE',
     options.subdivision || null
   );
-  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const year = resolveYear(options.year);
   const fetchFn = options.fetchImpl || globalThis.fetch;
   const timeoutMs = options.timeoutMs || 15000;
   const authoritative = new Set(['DE', 'AT', 'CH', 'GB', 'US', 'JP']);
@@ -343,6 +352,16 @@ export function isHoliday(dateInput, countryInput, options = {}) {
   return holidays.find((h) => h.date === iso) || null;
 }
 
+/** A custom weekend: weekday numbers 0 (Sunday) to 6 (Saturday), and at least one working day left. */
+function resolveWeekend(custom, country) {
+  if (custom === undefined || custom === null) return COUNTRY_CATALOG[country].weekend;
+  const valid = Array.isArray(custom) && custom.every((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  if (!valid || new Set(custom).size >= 7) {
+    throw new RangeError('weekend must list weekday numbers 0 (Sunday) to 6 (Saturday) and leave a working day');
+  }
+  return custom;
+}
+
 /**
  * Determine if a given date is a business day (neither a weekend day nor a public holiday).
  * @param {string | Date} dateInput
@@ -353,9 +372,7 @@ export function isHoliday(dateInput, countryInput, options = {}) {
 export function isBusinessDay(dateInput, countryInput, options = {}) {
   const { iso } = parseIsoDate(dateInput);
   const { country, subdivision } = normalizeLocation(countryInput, options?.subdivision || null);
-  const weekend = Array.isArray(options?.weekend)
-    ? options.weekend
-    : COUNTRY_CATALOG[country].weekend;
+  const weekend = resolveWeekend(options?.weekend, country);
   const dow = dayOfWeek(iso);
   if (weekend.includes(dow)) {
     return false;
@@ -394,8 +411,8 @@ export function nextBusinessDay(dateInput, countryInput, options = {}) {
  */
 export function addBusinessDays(dateInput, days, countryInput, options = {}) {
   const { iso } = parseIsoDate(dateInput);
-  const offset = Math.trunc(Number(days));
-  if (!Number.isFinite(offset)) {
+  const offset = typeof days === 'string' && /^\s*[+-]?\d+\s*$/.test(days) ? Number(days) : days;
+  if (!Number.isInteger(offset)) {
     throw new TypeError(`Expected integer business days offset, got ${days}`);
   }
   const { country, subdivision } = normalizeLocation(countryInput, options?.subdivision || null);
@@ -431,9 +448,7 @@ export function businessDaysBetween(startDateInput, endDateInput, countryInput, 
   const start = parseIsoDate(startDateInput).iso;
   const end = parseIsoDate(endDateInput).iso;
   const { country, subdivision } = normalizeLocation(countryInput, options?.subdivision || null);
-  const weekend = Array.isArray(options?.weekend)
-    ? options.weekend
-    : COUNTRY_CATALOG[country].weekend;
+  const weekend = resolveWeekend(options?.weekend, country);
   const inclusive = options?.inclusive !== undefined ? Boolean(options.inclusive) : false;
 
   if (start === end && !inclusive) {
@@ -520,12 +535,12 @@ export function businessDaysBetween(startDateInput, endDateInput, countryInput, 
 /**
  * Compare statutory holidays across all subdivisions of a country (e.g. all 16 German Bundesländer).
  * @param {string} [countryInput='DE']
- * @param {number} [year=2026]
+ * @param {number} [year] defaults to the current UTC year
  * @returns {object}
  */
-export function subdivisionMatrix(countryInput = 'DE', year = 2026) {
+export function subdivisionMatrix(countryInput = 'DE', year) {
   const { country } = normalizeLocation(countryInput);
-  const Y = Math.trunc(Number(year));
+  const Y = resolveYear(year);
   const info = COUNTRY_CATALOG[country];
   const subCodes = Object.keys(info.subdivisions);
   const allHolidays = generateCountryHolidays(country, Y);
@@ -562,7 +577,7 @@ export function subdivisionMatrix(countryInput = 'DE', year = 2026) {
 /**
  * Normalize raw ferien-api.de response array into canonical school holiday records.
  */
-export function normalizeFerienApiPayload(payload, country = 'DE', subdivision = null, year = 2026) {
+export function normalizeFerienApiPayload(payload, country = 'DE', subdivision = null, year = resolveYear()) {
   if (!Array.isArray(payload)) {
     throw new TypeError('Expected ferien-api.de response to be a JSON array');
   }
@@ -591,7 +606,7 @@ export function normalizeFerienApiPayload(payload, country = 'DE', subdivision =
 /**
  * Normalize raw openholidaysapi.org SchoolHolidays or PublicHolidays JSON array.
  */
-export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivision = null, year = 2026) {
+export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivision = null, year = resolveYear()) {
   if (!Array.isArray(payload)) {
     throw new TypeError('Expected openholidaysapi.org response to be a JSON array');
   }
@@ -609,31 +624,23 @@ export function normalizeOpenHolidaysPayload(payload, country = 'DE', subdivisio
     const startRaw = liveDate(item.startDate || item.start);
     const endRaw = liveDate(item.endDate || item.end || startRaw);
     if (!startRaw || !endRaw) continue;
-    let nameText = 'School Holiday';
+    let name = liveText(item.name, 'School Holiday');
+    let localName = name;
     if (Array.isArray(item.name) && item.name.length > 0) {
       const enEntry = item.name.find((n) => n?.language === 'EN') || item.name[0];
       const localEntry = item.name.find((n) => n?.language === country) || item.name[0];
-      nameText = liveText(enEntry?.text || localEntry?.text, nameText);
-      const localText = liveText(localEntry?.text, nameText);
+      name = liveText(enEntry?.text || localEntry?.text, 'School Holiday');
+      localName = liveText(localEntry?.text, name);
+    }
+    // Asked for one region: one record for it. Otherwise one record per region the window applies to.
+    const regions = subdivision ? [subdivision] : subs.length > 0 ? subs : [null];
+    for (const region of regions) {
       results.push({
         country,
-        subdivision: subdivision || subs[0] || `${country}-ALL`,
+        subdivision: region,
         year: Number(startRaw.slice(0, 4)),
-        name: nameText,
-        localName: localText,
-        startDate: startRaw,
-        endDate: endRaw,
-        nationwide: Boolean(item.nationwide),
-        source: 'openholidaysapi.org'
-      });
-    } else {
-      const rawName = liveText(item.name, 'School Holiday');
-      results.push({
-        country,
-        subdivision: subdivision || subs[0] || `${country}-ALL`,
-        year: Number(startRaw.slice(0, 4)),
-        name: rawName,
-        localName: rawName,
+        name,
+        localName,
         startDate: startRaw,
         endDate: endRaw,
         nationwide: Boolean(item.nationwide),
@@ -653,7 +660,7 @@ export async function fetchOpenHolidaysLive(options = {}) {
     options.country || 'DE',
     options.subdivision || null
   );
-  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const year = resolveYear(options.year);
   const lang = String(options.languageIsoCode || 'EN').toUpperCase();
   const fetchFn = options.fetchImpl || globalThis.fetch;
   if (typeof fetchFn !== 'function') {
@@ -688,7 +695,7 @@ export function schoolHolidays(options = {}) {
     options.country || 'DE',
     options.subdivision || null
   );
-  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const year = resolveYear(options.year);
   const seed = loadSeedData();
 
   const matches = seed.schoolHolidays.filter(
@@ -705,35 +712,30 @@ export function schoolHolidays(options = {}) {
 /**
  * Async school holiday resolver supporting optional live HTTPS fetch from `ferien-api.de`
  * and `openholidaysapi.org` (all 36 supported school-holiday countries) with offline fallback.
+ * Without a subdivision the windows of all regions are returned.
  */
 export async function fetchSchoolHolidays(options = {}) {
   const { country, subdivision } = normalizeLocation(
     options.country || 'DE',
     options.subdivision || null
   );
-  const year = options.year !== undefined ? Math.trunc(Number(options.year)) : 2026;
+  const year = resolveYear(options.year);
   const live = Boolean(options.live);
   const fetchFn = options.fetchImpl || globalThis.fetch;
   const timeoutMs = options.timeoutMs || 15000;
 
   if (live && typeof fetchFn === 'function') {
-    if (country === 'DE') {
-      const stateShort = subdivision ? subdivision.replace(/^DE-/, '') : 'BY';
+    if (country === 'DE' && subdivision) {
+      const stateShort = subdivision.replace(/^DE-/, '');
       const url = assertAllowedUrl(
         `https://ferien-api.de/api/v1/holidays/${encodeURIComponent(stateShort)}/${encodeURIComponent(String(year))}`
       );
       try {
         const { ok, json } = await fetchLiveJson(url, fetchFn, timeoutMs);
         if (ok) {
-          const windows = normalizeFerienApiPayload(json, country, `DE-${stateShort}`, year);
+          const windows = normalizeFerienApiPayload(json, country, subdivision, year);
           if (windows.length > 0) {
-            return {
-              country,
-              subdivision: `DE-${stateShort}`,
-              year,
-              mode: 'live',
-              windows
-            };
+            return { country, subdivision, year, mode: 'live', windows };
           }
         }
       } catch {
@@ -742,24 +744,17 @@ export async function fetchSchoolHolidays(options = {}) {
     }
 
     try {
-      const targetSub = country === 'DE' ? (subdivision || 'DE-BY') : subdivision;
       const windows = await fetchOpenHolidaysLive({
         type: 'SchoolHolidays',
         country,
-        subdivision: targetSub,
+        subdivision,
         year,
         languageIsoCode: 'EN',
         fetchImpl: fetchFn,
         timeoutMs
       });
       if (windows.length > 0) {
-        return {
-          country,
-          subdivision: targetSub,
-          year,
-          mode: 'live',
-          windows
-        };
+        return { country, subdivision, year, mode: 'live', windows };
       }
     } catch {
       // Fallback to offline seed on network error or timeout
