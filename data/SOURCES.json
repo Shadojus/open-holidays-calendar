@@ -111,6 +111,7 @@
       "name": "OpenHolidays API (live school and public holidays, 36 countries)",
       "type": "live",
       "license": "ODbL-1.0 (Open Database License)",
+      "attribution": "Holiday data © OpenHolidays API (openholidaysapi.org), ODbL-1.0",
       "url": "https://openholidaysapi.org/",
       "allowedHost": "openholidaysapi.org",
       "description": "Optional live HTTPS lookup of school holidays. Data is fetched at run time only and is never bundled into this MIT-licensed package; results keep their ODbL-1.0 licence and attribution to OpenHolidays API."
@@ -136,6 +137,7 @@
       "name": "date-holidays (second opinion for national days)",
       "type": "cross-check",
       "license": "ISC (code), CC BY-SA 3.0 (holiday data); not bundled",
+      "attribution": "date-holidays, Copyright (c) 2016- commenthol; holiday data CC BY-SA 3.0, largely based on Wikipedia",
       "url": "https://github.com/commenthol/date-holidays",
       "description": "Used only at build time to confirm whether a day is a public holiday. Nothing from it is copied into this package."
     }
