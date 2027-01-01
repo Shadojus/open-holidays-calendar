@@ -886,3 +886,19 @@ test('20. Static explorer data is generated from the engine and up to date', asy
   const app = fs.readFileSync(new URL('../docs/app.js', import.meta.url), 'utf8');
   assert.ok(!/sample/i.test(app), 'the explorer shows no invented sample school holidays');
 });
+
+test('21. REST and CLI reject empty or whitespace days on business-day add instead of coercing to 0', async () => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    for (const q of ['days=', 'days=%20', 'days=1.5']) {
+      const res = await fetch(`${base}/v1/business-days/add?date=2026-04-02&${q}&country=DE`);
+      assert.equal(res.status, 400, `/v1/business-days/add?${q} must return 400`);
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(await runCli(['add', '2026-04-02', '', 'DE']), 1);
+  assert.equal(await runCli(['add', '2026-04-02', '   ', 'DE']), 1);
+});

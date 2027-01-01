@@ -507,7 +507,7 @@ export function createServer(options = {}) {
           );
           return;
         }
-        const days = Number(daysParam);
+        const days = /^\s*[+-]?\d+\s*$/.test(daysParam) ? Number(daysParam) : NaN;
         if (!Number.isInteger(days)) {
           sendJson(
             req,

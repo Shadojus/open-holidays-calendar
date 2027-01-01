@@ -255,7 +255,8 @@ export async function runCli(argv = process.argv.slice(2)) {
 
   if (cmd === 'add') {
     const dateArg = positional[1];
-    const daysArg = Number(positional[2]);
+    const daysRaw = positional[2];
+    const daysArg = typeof daysRaw === 'string' && /^\s*[+-]?\d+\s*$/.test(daysRaw) ? Number(daysRaw) : NaN;
     const countryArg = positional[3] || flags.country || 'DE';
     if (!dateArg || !Number.isInteger(daysArg)) {
       console.error('Usage: open-holidays-calendar add <YYYY-MM-DD> <days> <country> [--subdivision CODE]');
